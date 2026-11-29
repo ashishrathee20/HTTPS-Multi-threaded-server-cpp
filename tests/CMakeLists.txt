@@ -41,7 +41,9 @@ endif()
 set(UNIT_SOURCES
     unit/utils/strings_test.cpp
     unit/concurrency/bounded_queue_test.cpp
-    unit/concurrency/thread_pool_test.cpp)
+    unit/concurrency/thread_pool_test.cpp
+    unit/http/parser_test.cpp
+    unit/http/response_test.cpp)
 if(HAS_NETWORKING)
     hs_add_test(hs_unit_tests LABEL unit
         SOURCES ${UNIT_SOURCES} unit/networking/event_loop_test.cpp
@@ -56,6 +58,7 @@ if(HAS_NETWORKING)
         SOURCES integration/networking/socket_test.cpp
                 integration/networking/tcp_server_test.cpp
                 integration/concurrency/offload_test.cpp
+                integration/http/http_server_test.cpp
         LIBS hs_test_support)
 
     hs_add_test(hs_stress_tests LABEL stress

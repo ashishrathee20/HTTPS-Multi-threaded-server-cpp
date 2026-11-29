@@ -453,5 +453,59 @@ TEST(TcpServer, ListensOnIpv6Loopback) {
     EXPECT_EQ(client.recvExactly(2), "v6");
 }
 
+// ---- application flow control ------------------------------------------------------
+
+TEST(TcpServer, PauseReadingKeepsInputAndResumeRedeliversItWithoutNewBytes) {
+    // What the HTTP layer relies on for pipelining: stop consuming while a request is
+    // being handled, then get the already-buffered requests offered again.
+    std::atomic<int> calls{0};
+    std::atomic<bool> redelivered{false};
+    ConnectionHandler h;
+    h.onData = [&](const ConnectionPtr& conn, std::string& input) {
+        if (++calls == 1) {
+            conn->pauseReading();  // leave `input` untouched
+            const std::weak_ptr<Connection> weak = conn;
+            conn->loop().runAfter(50ms, [weak] {
+                if (auto c = weak.lock()) c->resumeReading();
+            });
+            return;
+        }
+        redelivered = input == "two requests";
+        conn->send(input);
+        input.clear();
+    };
+    TcpServer server(localOptions(), h);
+    server.start();
+
+    TestClient client(server.localEndpoint());
+    client.sendAll("two requests");
+    EXPECT_EQ(client.recvExactly(12, 2s), "two requests");
+    EXPECT_TRUE(redelivered.load());
+    EXPECT_EQ(calls.load(), 2);
+}
+
+TEST(TcpServer, PausedConnectionDoesNotReadFurtherInput) {
+    std::atomic<std::size_t> seen{0};
+    ConnectionHandler h;
+    h.onData = [&](const ConnectionPtr& conn, std::string& input) {
+        seen = input.size();
+        conn->pauseReading();
+    };
+    TcpServerOptions o = localOptions();
+    o.connection.maxBufferedInput = 64 * kKiB;
+    TcpServer server(o, h);
+    server.start();
+
+    TestClient client(server.localEndpoint());
+    client.sendAll("x");
+    ASSERT_TRUE(eventually([&] { return seen.load() == 1; }));
+    // Far more than maxBufferedInput: a connection still reading would hit the input
+    // limit and close. Paused, the bytes stay in kernel buffers.
+    client.sendAll(std::string(32 * kKiB, 'y'));
+    std::this_thread::sleep_for(100ms);
+    EXPECT_EQ(seen.load(), 1U);
+    EXPECT_EQ(server.stats().active, 1U);
+}
+
 }  // namespace
 }  // namespace hs::net

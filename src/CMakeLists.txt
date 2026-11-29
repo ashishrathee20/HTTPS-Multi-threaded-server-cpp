@@ -1,7 +1,12 @@
 # hs_core: the server library. Modules are added here as each roadmap phase lands.
 add_library(hs_core
     utils/strings.cpp
-    concurrency/thread_pool.cpp)
+    concurrency/thread_pool.cpp
+    http/status.cpp
+    http/headers.cpp
+    http/request.cpp
+    http/parser.cpp
+    http/response.cpp)
 add_library(hs::core ALIAS hs_core)
 
 find_package(Threads REQUIRED)
@@ -20,7 +25,8 @@ if(NOT HS_NETWORKING_BACKEND STREQUAL "none")
         networking/endpoint.cpp
         networking/event_loop.cpp
         networking/connection.cpp
-        networking/tcp_server.cpp)
+        networking/tcp_server.cpp
+        http/server.cpp)  # HttpServer needs TcpServer
 endif()
 
 if(HS_NETWORKING_BACKEND STREQUAL "epoll")

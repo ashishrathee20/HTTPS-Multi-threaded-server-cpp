@@ -90,6 +90,15 @@ public:
     /// Stop reading, flush pending output, then close gracefully. Thread-safe.
     void closeAfterFlush();
 
+    /// Loop thread: stop reading from the socket (application flow control, e.g.
+    /// while a request is being handled). Buffered input is kept, and TCP
+    /// backpressure reaches the peer once the kernel buffers fill.
+    void pauseReading();
+    /// Loop thread: undo pauseReading(). If unconsumed input is buffered, onData is
+    /// called for it again from a posted task (never re-entrantly), so pipelined
+    /// requests that arrived meanwhile get processed without new bytes arriving.
+    void resumeReading();
+
     [[nodiscard]] Id id() const noexcept { return id_; }
     [[nodiscard]] const Endpoint& peer() const noexcept { return peer_; }
     [[nodiscard]] EventLoop& loop() const noexcept { return loop_; }
@@ -103,6 +112,7 @@ public:
     [[nodiscard]] std::size_t bufferedOutput() const noexcept {
         return output_.size() - outputOffset_;
     }
+    [[nodiscard]] const ConnectionLimits& limits() const noexcept { return limits_; }
     /// Per-connection protocol state (e.g. an HTTP parser).
     [[nodiscard]] std::any& context() noexcept { return context_; }
 
@@ -113,6 +123,8 @@ private:
 
     void handleEvents(unsigned events);
     void handleRead();
+    bool deliverInput();
+    void scheduleRedelivery();
     void discardInput();
     void flush();
     void updateInterest();
@@ -133,7 +145,9 @@ private:
     State state_ = State::Created;
     CloseReason closeReason_ = CloseReason::None;
     CloseReason drainReason_ = CloseReason::None;
-    bool readingPaused_ = false;
+    bool readingPaused_ = false;  // backpressure: too much unsent output
+    bool appPaused_ = false;      // pauseReading()
+    bool redeliveryPending_ = false;
     std::atomic<bool> closed_{false};  // mirrors state_ == Closed for other threads
 
     EventLoop::WatchId watchId_ = 0;

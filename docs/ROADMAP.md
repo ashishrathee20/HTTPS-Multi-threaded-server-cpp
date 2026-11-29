@@ -68,15 +68,21 @@ Verified: 95 tests (35 new) pass under debug, release, ASan+UBSan and TSan on GC
 - Lifetime rule (documented in `thread_pool.hpp`, tested): construct the pool before the `TcpServer`, shut it down before stopping the server.
 - ☐ Alternative blocking thread-per-connection model: moved to Phase 13. It only exists to be benchmarked against the event loop, so it's built alongside the benchmarks.
 
-## Phase 5: HTTP/1.1 engine ☐
+## Phase 5: HTTP/1.1 engine ☑ (Linux + Windows)
 
-- ☐ Incremental parser with the strict framing rules in [ARCHITECTURE.md](ARCHITECTURE.md#http11-engine)
-- ☐ Case-insensitive `Headers`, query parsing, strict percent-decoding
-- ☐ Content-Length and chunked decoding; chunked encoding for streamed responses
-- ☐ Keep-alive, pipelining, `Connection: close`, HEAD
-- ☐ GET, POST, PUT, DELETE, HEAD, OPTIONS
-- ☐ Limits → 400, 413, 414, 431, 501, 505
-- ☐ Parser unit tests (≥ 1 per rule), byte-at-a-time feeding tests, smuggling corpus, libFuzzer target (Clang)
+Verified: 175 tests (80 new) pass under debug, release, ASan+UBSan and TSan on GCC 15.2 and Clang 21, including 5× repeated parallel runs under each sanitizer; natively on Windows 11 (MinGW-w64), 3 full passes; clang-tidy 0 findings. Also exercised with real `curl` (GET, HEAD, POST with `Expect: 100-continue`, chunked upload, keep-alive reuse, HTTP/1.0, 100 parallel requests).
+
+- ☑ `hs::http::Parser`: incremental state machine, fed arbitrary byte slices, consumes only complete units, stops at the end of each request (pipelining). Strict framing rules from [ARCHITECTURE.md](ARCHITECTURE.md#http11-engine), each with a specific status: 400, 413, 414, 431, 501, 505. Trailers are syntax- and limit-checked, then discarded (never merged into headers).
+- ☑ `Headers` (ordered, case-insensitive, token-list search), `Request` (raw and decoded path, query), `parseQuery`, strict percent-decoding
+- ☑ Content-Length and chunked request bodies. Chunked *encoding* of streamed responses moves to Phase 7, where the streaming-response API is needed for large files.
+- ☑ `Response` + `serialize`: the server owns framing (`Content-Length`, `Connection`; handlers can't set them), header names/values validated so handlers can't inject headers, HEAD keeps the GET's Content-Length but sends no body, no body for 1xx/204/304, locale-independent `Date`
+- ☑ `HttpServer`: keep-alive (HTTP/1.1 default, HTTP/1.0 opt-in), `Connection: close`, pipelining handled one request at a time per connection so responses stay in order, `Expect: 100-continue` (417 for others), `OPTIONS *`, 501 for unimplemented methods (incl. CONNECT/TRACE), 500 without exception text, header timeout + body timeout → 408 (absolute deadlines: drip-feeding doesn't extend them), optional worker pool with 503 + `Retry-After`, graceful stop that delivers in-flight responses
+- ☑ `Connection::pauseReading/resumeReading`: application flow control; buffered input is re-offered after a pause or after output backpressure clears. A client that pipelines without reading can't make the server produce unbounded output (tested: 200 × 256 KiB requests, server stops after a handful until the client reads).
+- ☑ Tests: parser unit tests (each rule at least once, every case parsed whole *and* byte-at-a-time with identical results, every split point of a chunked request), request-smuggling corpus (`ParserSmuggling.*`), serializer and header-injection tests, 30 end-to-end server tests over raw sockets.
+- ☑ libFuzzer target `fuzz/http_parser_fuzzer` (Clang): differential, every input parsed in one feed, byte by byte, and split at a fuzzer-chosen point; all three must agree. 2.5M executions in 3 min, no findings. Seed corpus in `fuzz/corpus/http_parser`.
+- ☑ Mutation-checked: an incremental-only bug (CR accepted before its LF at a chunk end) fails 4 tests *and* is found by the fuzzer; removing the CL+TE check, the duplicate-CL check or the header-count limit each fails tests; disabling output backpressure or post-backpressure redelivery each fails the pipelining test.
+- ☑ `examples/http_hello`
+- Not claimed: full RFC 9112 compliance. What *is* tested is listed above and in the test names.
 
 ## Phase 6: Routing, middleware, example-app migration ☐
 

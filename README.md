@@ -48,6 +48,24 @@ printf 'hello\n' | nc -q1 127.0.0.1 9000       # → hello
 kill -INT %1                                   # graceful shutdown
 ```
 
+**Try the HTTP server:**
+
+```bash
+./build/debug/examples/http_hello 8080 &       # port, worker threads (default 0: handlers on I/O threads)
+curl -i 'http://127.0.0.1:8080/hello?name=you'
+curl -i --data-binary 'some bytes' http://127.0.0.1:8080/echo
+kill -INT %1
+```
+
+**Fuzz the HTTP parser** (Clang):
+
+```bash
+CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DHS_BUILD_FUZZERS=ON -DHS_BUILD_TESTS=OFF -DHS_BUILD_EXAMPLES=OFF
+cmake --build build/fuzz
+mkdir -p /tmp/corpus && cp fuzz/corpus/http_parser/* /tmp/corpus/
+./build/fuzz/fuzz/http_parser_fuzzer -max_total_time=300 /tmp/corpus
+```
+
 **Formatting and static analysis:**
 
 ```bash
@@ -67,10 +85,11 @@ scripts/gen-dev-cert.sh      # writes ./cert.pem and ./key.pem
 ## Project layout
 
 ```
-include/hs/     public headers, one folder per module (utils/, networking/, concurrency/ so far)
+include/hs/     public headers, one folder per module (utils/, networking/, concurrency/, http/ so far)
 src/            implementation, mirroring include/hs/; platform code in src/<module>/platform/
 tests/          unit/ (no network), integration/ (loopback TCP), stress/ (run these under TSan), support/
-examples/       runnable programs (echo_server so far)
+examples/       runnable programs (echo_server, http_hello)
+fuzz/           libFuzzer targets and seed corpora (Clang)
 legacy/         the original Windows server (kept building until the new engine reaches parity)
 scripts/        developer scripts
 cmake/          CMake helpers

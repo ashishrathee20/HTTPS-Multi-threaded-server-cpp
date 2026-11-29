@@ -7,94 +7,22 @@
 
 #include "hs/networking/tcp_server.hpp"
 
-#include <charconv>
+#include "example_support.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <string>
-#include <string_view>
 #include <system_error>
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <condition_variable>
-#include <mutex>
-#include <windows.h>
-#else
-#include <csignal>
-#include <pthread.h>
-#endif
-
-namespace {
-
-template <typename T>
-bool parseNumber(std::string_view text, T& out) {
-    const auto* end = text.data() + text.size();
-    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage): bounded by `end`
-    const auto [ptr, ec] = std::from_chars(text.data(), end, out);
-    return ec == std::errc() && ptr == end;
-}
-
-// ---- wait for Ctrl+C, platform by platform ---------------------------------------
-#ifdef _WIN32
-// A console control handler is a plain C callback: shared state has to be global.
-// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-std::mutex gSignalMutex;
-std::condition_variable gSignalled;
-bool gStopRequested = false;
-// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
-
-BOOL WINAPI onConsoleEvent(DWORD /*type*/) {
-    {
-        const std::scoped_lock lock(gSignalMutex);
-        gStopRequested = true;
-    }
-    gSignalled.notify_all();
-    return TRUE;  // handled: don't terminate the process before we shut down cleanly
-}
-
-void prepareShutdownSignal() {
-    SetConsoleCtrlHandler(onConsoleEvent, TRUE);
-}
-
-void waitForShutdownSignal() {
-    std::unique_lock lock(gSignalMutex);
-    gSignalled.wait(lock, [] { return gStopRequested; });
-}
-#else
-sigset_t gSignals;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): set once, before
-                    // threads start
-
-// Block SIGINT/SIGTERM *before* any thread starts, so every I/O thread inherits the
-// mask and the signals are only delivered to sigwait() in the main thread.
-void prepareShutdownSignal() {
-    sigemptyset(&gSignals);
-    sigaddset(&gSignals, SIGINT);
-    sigaddset(&gSignals, SIGTERM);
-    pthread_sigmask(SIG_BLOCK, &gSignals, nullptr);
-}
-
-void waitForShutdownSignal() {
-    int received = 0;
-    sigwait(&gSignals, &received);
-}
-#endif
-
-}  // namespace
 
 int main(int argc, char** argv) {
     std::uint16_t port = 9000;
     std::size_t threads = 0;
-    if ((argc > 1 && !parseNumber(argv[1], port)) || (argc > 2 && !parseNumber(argv[2], threads))) {
+    if ((argc > 1 && !hs::examples::parseNumber(argv[1], port)) ||
+        (argc > 2 && !hs::examples::parseNumber(argv[2], threads))) {
         std::cerr << "usage: echo_server [port] [io-threads]\n";
         return EXIT_FAILURE;
     }
-    prepareShutdownSignal();
+    hs::examples::prepareShutdownSignal();
 
     hs::net::TcpServerOptions options;
     options.bind = {"127.0.0.1", port};
@@ -117,7 +45,7 @@ int main(int argc, char** argv) {
               << " (Ctrl+C to stop)\n"
               << std::flush;
 
-    waitForShutdownSignal();
+    hs::examples::waitForShutdownSignal();
     std::cout << "\nshutting down...\n" << std::flush;
     server.stop();
 

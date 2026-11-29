@@ -142,7 +142,9 @@ void Connection::handleEvents(unsigned events) {
         return;
     }
     // While reading is paused, a reset is still noticed via the write path.
-    if ((events & io::kRead) != 0 && state_ == State::Open && !readingPaused_) handleRead();
+    if ((events & io::kRead) != 0 && state_ == State::Open && !readingPaused_ && !appPaused_) {
+        handleRead();
+    }
     if ((events & io::kWrite) != 0 && (state_ == State::Open || state_ == State::Draining)) {
         flush();
     }
@@ -174,27 +176,62 @@ void Connection::handleRead() {
 
     if (received) {
         lastActivity_ = EventLoop::Clock::now();
-        if (handler_->onData) {
-            try {
-                handler_->onData(shared_from_this(), input_);
-            } catch (const std::exception& e) {
-                logHandlerError("onData", &e);
-                closeNow(CloseReason::Error);
-                return;
-            } catch (...) {
-                logHandlerError("onData", nullptr);
-                closeNow(CloseReason::Error);
-                return;
-            }
-        }
-        if (state_ == State::Closed) return;  // the handler closed it
-        if (input_.size() > limits_.maxBufferedInput) {
-            closeNow(CloseReason::InputLimit);
-            return;
-        }
+        if (!deliverInput()) return;
     }
 
     if (peerClosed) beginDrain(CloseReason::PeerClosed);
+}
+
+// Hands buffered input to onData. Returns false if the connection closed meanwhile.
+bool Connection::deliverInput() {
+    if (handler_->onData && !input_.empty()) {
+        try {
+            handler_->onData(shared_from_this(), input_);
+        } catch (const std::exception& e) {
+            logHandlerError("onData", &e);
+            closeNow(CloseReason::Error);
+            return false;
+        } catch (...) {
+            logHandlerError("onData", nullptr);
+            closeNow(CloseReason::Error);
+            return false;
+        }
+    }
+    if (state_ == State::Closed) return false;  // the handler closed it
+    if (input_.size() > limits_.maxBufferedInput) {
+        closeNow(CloseReason::InputLimit);
+        return false;
+    }
+    return true;
+}
+
+void Connection::pauseReading() {
+    if (appPaused_) return;
+    appPaused_ = true;
+    updateInterest();
+}
+
+void Connection::resumeReading() {
+    if (!appPaused_) return;
+    appPaused_ = false;
+    updateInterest();
+    scheduleRedelivery();
+}
+
+// Re-offers input that is already buffered (no new bytes needed). Posted, so it
+// never runs inside the handler call that triggered it.
+void Connection::scheduleRedelivery() {
+    if (redeliveryPending_ || input_.empty()) return;
+    redeliveryPending_ = true;
+    const std::weak_ptr<Connection> weak = shared_from_this();
+    loop_.post([weak] {
+        const ConnectionPtr conn = weak.lock();
+        if (!conn) return;
+        conn->redeliveryPending_ = false;
+        if (conn->state_ == State::Open && !conn->appPaused_ && !conn->readingPaused_) {
+            conn->deliverInput();
+        }
+    });
 }
 
 void Connection::discardInput() {
@@ -269,10 +306,13 @@ void Connection::updateInterest() {
         readingPaused_ = true;
     } else if (readingPaused_ && pending <= limits_.maxBufferedOutput / 2) {
         readingPaused_ = false;
+        // A protocol layer may have stopped consuming while output was backed up;
+        // give it the buffered input again now that there's room.
+        if (state_ == State::Open && !appPaused_) scheduleRedelivery();
     }
 
     unsigned interest = 0;
-    if (state_ == State::Open && !readingPaused_) interest |= io::kRead;
+    if (state_ == State::Open && !readingPaused_ && !appPaused_) interest |= io::kRead;
     if (pending > 0) interest |= io::kWrite;
     loop_.setInterest(watchId_, interest);
 }
