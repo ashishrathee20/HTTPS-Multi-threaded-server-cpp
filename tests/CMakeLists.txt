@@ -51,6 +51,7 @@ set(UNIT_SOURCES
     unit/routing/router_test.cpp
     unit/utils/json_value_test.cpp
     unit/http/static_support_test.cpp
+    unit/security/rate_limiter_test.cpp
     unit/security/path_guard_test.cpp
     unit/filesystem/static_files_test.cpp)
 if(HAS_NETWORKING)
@@ -71,6 +72,7 @@ if(HAS_NETWORKING)
                 integration/http/routing_test.cpp
                 integration/http/streaming_test.cpp
                 integration/http/static_files_test.cpp
+                security/attacks_test.cpp
         LIBS hs_test_support)
 
     if(HS_HAS_TLS)

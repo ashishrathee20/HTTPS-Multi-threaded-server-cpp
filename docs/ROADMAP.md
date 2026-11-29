@@ -150,11 +150,19 @@ Verified: 331 tests (42 new) across the Linux matrix and natively on Windows; cl
 - ☐ Rate limiting logins (S3): Phase 9
 - ☐ Retire `legacy_server`: the port is at feature parity, but retiring it is the owner's decision
 
-## Phase 9: Security hardening ☐
+## Phase 9: Security hardening ☑ (Linux + Windows)
 
-- ☐ Token-bucket rate limiter (per IP), auth-specific limits (fixes S3), dummy-hash verification (fixes S7)
-- ◐ Security-headers middleware: done in Phase 6; HSTS gets switched on with TLS
-- ☐ `tests/security/`: slowloris, header flood, oversized body, connection flood, smuggling
+Verified: 347 tests (15 new) across the Linux matrix and natively on Windows; clang-tidy 0 findings. Live check against the real app with default limits: five wrong passwords took ~90 ms each (PBKDF2), the sixth was refused in 3.7 ms with `429` and `Retry-After: 60`, so throttled attempts never reach the hash.
+
+- ☑ `security::RateLimiter`: token bucket per key (burst + sustained rate), 16 independently locked shards, memory bounded by `maxKeys` (drops fully refilled buckets first, then the least recently used; never refuses a newcomer for lack of room, which would let an attacker cycling addresses lock everyone out), injectable clock
+- ☑ `middleware::rateLimit`: `429 Too Many Requests` + `Retry-After`, keyed by client address by default
+- ☑ `Request::remoteAddress` from the socket. `X-Forwarded-For` and similar headers are deliberately not trusted (any client can forge them). IPv4-mapped IPv6 addresses (`::ffff:1.2.3.4` from a dual-stack listener) are reduced to plain IPv4 so one client never counts as two.
+- ☑ Per-address connection cap in `TcpServer` (`maxConnectionsPerIp`), moved here from Phase 3: one host can't take every slot; slots are released on close
+- ☑ Sign-in throttling in `fileshare_app` (fixes S3): per address (burst 20, then 1 / 30 s) and per account (5, then 1 / min, cleared by a correct password), checked before any PBKDF2 work. Refilling buckets rather than hard lockouts bound how long an attacker can block a victim's account.
+- ☑ Dummy-hash verification for unknown users (S7): done in Phase 8b. Security headers (S8): done in Phase 6; HSTS on in the HTTPS app.
+- ☑ `tests/security/attacks_test.cpp`: connection flood from one address, request flood (429 + Retry-After), budget not reset by reconnecting, mapped-address normalization on a dual-stack listener. Slowloris, header floods, oversized bodies, smuggling and traversal are tested next to the code that stops them (`http_server_test`, `parser_test`, `static_files_test`, `tls_test`).
+- ☑ Mutation-checked: limiter never refusing, per-address cap off, slots never released, mapped addresses not normalized, login throttle removed, success not clearing the account budget, newcomers refused when full: each caught.
+- Not done: trusted-proxy configuration (honoring `X-Forwarded-For` only from listed proxies), and distributed rate limiting across several server processes. Both matter only behind a load balancer.
 
 ## Phase 10: Cache ☐
 

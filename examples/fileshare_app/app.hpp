@@ -5,6 +5,7 @@
 
 #include "hs/routing/router.hpp"
 #include "hs/security/password.hpp"
+#include "hs/security/rate_limiter.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -35,6 +36,14 @@ struct AppConfig {
     /// HTTPS call to api.getfestivo.com; tests substitute a fake.
     std::function<UpstreamResult(const std::string& pathAndQuery)> festivoFetch{};
     bool logRequests = false;  // one logfmt line per request on stderr (no query strings)
+    /// Sign-in attempts, checked before any password hashing (legacy S3: brute force,
+    /// and PBKDF2 used as a CPU amplifier). Per client address: a burst of 20, then one
+    /// attempt per 30 s. Per account: 5, then one per minute, cleared by a successful
+    /// sign-in. Refilling (not a hard lockout) caps how long anyone can lock an account.
+    hs::security::RateLimit loginPerAddress{.capacity = 20, .refillPerSecond = 1.0 / 30};
+    hs::security::RateLimit loginPerAccount{.capacity = 5, .refillPerSecond = 1.0 / 60};
+    /// Time source for the limiters (tests advance it); empty = steady_clock::now.
+    std::function<std::chrono::steady_clock::time_point()> clock{};
 };
 
 class FileshareApp {
@@ -70,6 +79,8 @@ private:
 
     AppConfig config_;
     hs::security::PasswordHasher hasher_;
+    std::unique_ptr<hs::security::RateLimiter> loginByAddress_;
+    std::unique_ptr<hs::security::RateLimiter> loginByAccount_;
     hs::routing::Router router_;
 
     mutable std::mutex usersMutex_;

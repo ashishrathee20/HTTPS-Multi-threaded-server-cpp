@@ -18,4 +18,14 @@ std::string toString(const Endpoint& endpoint) {
     return out;
 }
 
+std::string clientAddress(const Endpoint& peer) {
+    constexpr std::string_view kMapped = "::ffff:";
+    std::string_view host = peer.host;
+    if (host.size() > kMapped.size() && host.starts_with(kMapped) &&
+        host.find('.') != std::string_view::npos) {
+        host.remove_prefix(kMapped.size());
+    }
+    return std::string(host);
+}
+
 }  // namespace hs::net

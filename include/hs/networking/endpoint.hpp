@@ -19,4 +19,9 @@ struct Endpoint {
 /// Human-readable form: "127.0.0.1:8080", "[::1]:8080", "*:8080".
 [[nodiscard]] std::string toString(const Endpoint& endpoint);
 
+/// The client's address for accounting (limits, logs): the host part, with an
+/// IPv4-mapped IPv6 address ("::ffff:1.2.3.4", as a dual-stack listener reports IPv4
+/// clients) reduced to plain "1.2.3.4", so one client never counts as two.
+[[nodiscard]] std::string clientAddress(const Endpoint& peer);
+
 }  // namespace hs::net

@@ -19,6 +19,8 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace hs::net {
@@ -34,6 +36,9 @@ struct TcpServerOptions {
     std::size_t ioThreads = 1;
     /// Connections beyond this are accepted and closed immediately.
     std::size_t maxConnections = 10'000;
+    /// Per client address (see clientAddress()); 0 = no per-address limit. Stops one
+    /// host from taking every connection slot.
+    std::size_t maxConnectionsPerIp = 0;
     ConnectionLimits connection;
     /// Optional per-connection transform (TLS). Null: plain TCP.
     TransformFactory transform;
@@ -78,7 +83,8 @@ private:
     enum class State { Idle, Running, Stopped };
 
     void onAcceptable();
-    void adopt(Worker& worker, Socket socket, const Endpoint& peer);
+    void adopt(Worker& worker, Socket socket, const Endpoint& peer, const std::string& address);
+    void releaseAddress(const std::string& address);
     void shutdownWorkers() noexcept;
 
     const TcpServerOptions options_;
@@ -97,6 +103,8 @@ private:
     std::atomic<std::uint64_t> nextConnectionId_{1};
     std::atomic<std::uint64_t> accepted_{0};
     std::atomic<std::uint64_t> rejected_{0};
+    std::mutex perIpMutex_;
+    std::unordered_map<std::string, std::size_t> perIp_;  // open connections per address
     std::atomic<std::uint64_t> active_{0};
 };
 

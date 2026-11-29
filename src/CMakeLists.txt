@@ -13,6 +13,7 @@ add_library(hs_core
     middleware/middleware.cpp
     http/static_support.cpp
     security/path_guard.cpp
+    security/rate_limiter.cpp
     filesystem/static_files.cpp)
 add_library(hs::core ALIAS hs_core)
 

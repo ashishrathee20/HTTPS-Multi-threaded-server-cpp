@@ -11,8 +11,10 @@
 #include "app.hpp"
 #include "temp_dir.hpp"
 #include "test_client.hpp"
+#include <atomic>
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -82,6 +84,8 @@ protected:
         config.dataDir = dir_.path();
         config.pbkdf2Iterations = hs::security::PasswordHasher::kMinimumIterations;  // fast tests
         config.sessionIdleTimeout = idle;
+        config.clock = [this] { return now_.load(); };  // limiter time, moved by tests
+        if (tweak_) tweak_(config);
         config.festivoFetch = [this](const std::string& pathAndQuery) -> UpstreamResult {
             const std::scoped_lock lock(fetchMutex_);
             fetched_.push_back(pathAndQuery);
@@ -140,6 +144,18 @@ protected:
         return token.empty() ? std::string() : "__Host-session=" + token;
     }
 
+    // One sign-in through the real form; returns the redirect target ("" if none).
+    std::string attempt(const std::string& user, const std::string& password,
+                        Reply* out = nullptr) {
+        const Reply page = request("GET", "/login");
+        const std::string csrf = page.cookie("__Host-login_csrf");
+        std::string body = "username=";
+        body.append(user).append("&password=").append(password).append("&csrf=").append(csrf);
+        const Reply r = request("POST", "/login", "__Host-login_csrf=" + csrf, body);
+        if (out != nullptr) *out = r;
+        return r.header("Location");
+    }
+
     std::string csrfFor(const std::string& session) {
         const Reply r = request("GET", "/api/session", session);
         const auto at = r.body.find(R"("csrf":")");
@@ -159,6 +175,9 @@ protected:
     std::vector<std::string> fetched_;
     std::optional<std::string> festivoBody_;
     int festivoStatus_ = 200;
+    std::atomic<std::chrono::steady_clock::time_point> now_{
+        std::chrono::steady_clock::time_point{}};
+    std::function<void(AppConfig&)> tweak_;
     // NOLINTEND(cppcoreguidelines-non-private-member-variables-in-classes)
 };
 
@@ -251,6 +270,36 @@ TEST_F(FileshareTest, WrongPasswordAndUnknownUserLookTheSame) {
         EXPECT_EQ(r.header("Location"), "/login?error=invalid") << user;
         EXPECT_TRUE(r.cookie("__Host-session").empty()) << user;
     }
+}
+
+// ---- brute force (legacy S3) -----------------------------------------------------------
+
+TEST_F(FileshareTest, AnAccountIsThrottledAfterRepeatedFailures) {
+    tweak_ = [](AppConfig& c) { c.loginPerAccount = {.capacity = 3, .refillPerSecond = 1.0 / 60}; };
+    startApp();
+    for (int i = 0; i < 3; ++i)
+        EXPECT_EQ(attempt("alice", "guess" + std::to_string(i)), "/login?error=invalid");
+
+    Reply r;
+    attempt("alice", "wonderland", &r);  // even the right password must wait now
+    EXPECT_EQ(r.status, 429);
+    EXPECT_EQ(r.header("Retry-After"), "60");
+
+    now_.store(now_.load() + std::chrono::seconds(60));
+    EXPECT_EQ(attempt("alice", "wonderland"), "/dashboard");
+    // A successful sign-in clears the account's budget again.
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(attempt("alice", "nope"), "/login?error=invalid") << i;
+}
+
+TEST_F(FileshareTest, OneAddressIsThrottledAcrossAccounts) {
+    tweak_ = [](AppConfig& c) { c.loginPerAddress = {.capacity = 4, .refillPerSecond = 1.0 / 30}; };
+    startApp();
+    for (const char* user : {"u1", "u2", "u3", "u4"})
+        EXPECT_EQ(attempt(user, "x"), "/login?error=invalid");
+    Reply r;
+    attempt("alice", "wonderland", &r);
+    EXPECT_EQ(r.status, 429) << "spraying many usernames from one address is limited too";
+    EXPECT_EQ(r.header("Retry-After"), "30");
 }
 
 // ---- pages ------------------------------------------------------------------------------

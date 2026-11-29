@@ -33,6 +33,9 @@ struct Request {
     Version version;
     Headers headers;
     std::string body;  // de-chunked if it arrived chunked
+    /// The client's IP address as seen on the socket. Proxy headers such as
+    /// X-Forwarded-For are deliberately not consulted: any client can forge them.
+    std::string remoteAddress;
 
     /// Route parameters (":id" -> "42", "*rest" -> "a/b"), percent-decoded.
     std::vector<std::pair<std::string, std::string>> params;

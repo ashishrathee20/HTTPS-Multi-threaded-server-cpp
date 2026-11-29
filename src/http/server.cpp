@@ -191,6 +191,7 @@ void HttpServer::process(const net::ConnectionPtr& conn, std::string& input) {
 
 void HttpServer::dispatch(const net::ConnectionPtr& conn, ConnState& st, Request request) {
     ++requests_;
+    request.remoteAddress = net::clientAddress(conn->peer());
     const bool head = request.methodId == Method::Head;
 
     if (!isImplemented(request.methodId)) {

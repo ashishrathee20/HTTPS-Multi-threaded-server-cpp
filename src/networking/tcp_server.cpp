@@ -181,23 +181,42 @@ void TcpServer::onAcceptable() {
             rejected_.fetch_add(1, std::memory_order_relaxed);
             continue;  // result.socket closes here
         }
+        Endpoint peer = result.socket.peerEndpoint();
+        std::string address = clientAddress(peer);
+        if (options_.maxConnectionsPerIp > 0) {
+            const std::scoped_lock lock(perIpMutex_);
+            std::size_t& open = perIp_[address];
+            if (open >= options_.maxConnectionsPerIp) {
+                rejected_.fetch_add(1, std::memory_order_relaxed);
+                continue;  // the entry stays: it already counts this address's connections
+            }
+            ++open;
+        }
         active_.fetch_add(1);
         accepted_.fetch_add(1, std::memory_order_relaxed);
 
         result.socket.setNoDelay(true);
-        Endpoint peer = result.socket.peerEndpoint();
         Worker& worker = *workers_[nextWorker_++ % workers_.size()];
         // std::function requires copyable captures, so the move-only Socket travels
         // in a shared_ptr. If the task never runs, the socket still gets closed.
         auto socket = std::make_shared<Socket>(std::move(result.socket));
-        worker.loop.post([this, &worker, socket, peer = std::move(peer)] {
-            adopt(worker, std::move(*socket), peer);
-        });
+        worker.loop.post(
+            [this, &worker, socket, peer = std::move(peer), address = std::move(address)] {
+                adopt(worker, std::move(*socket), peer, address);
+            });
     }
 }
 
 // Runs on `worker`'s loop.
-void TcpServer::adopt(Worker& worker, Socket socket, const Endpoint& peer) {
+void TcpServer::releaseAddress(const std::string& address) {
+    if (options_.maxConnectionsPerIp == 0) return;
+    const std::scoped_lock lock(perIpMutex_);
+    const auto it = perIp_.find(address);
+    if (it != perIp_.end() && --it->second == 0) perIp_.erase(it);
+}
+
+void TcpServer::adopt(Worker& worker, Socket socket, const Endpoint& peer,
+                      const std::string& address) {
     std::unique_ptr<StreamTransform> transform;
     if (options_.transform) {
         try {
@@ -205,15 +224,17 @@ void TcpServer::adopt(Worker& worker, Socket socket, const Endpoint& peer) {
         } catch (const std::exception& e) {
             std::cerr << "[tcp_server] cannot create transform: " << e.what() << '\n';
             active_.fetch_sub(1);
+            releaseAddress(address);
             return;  // `socket` closes here
         }
     }
     const Connection::Id id = nextConnectionId_.fetch_add(1, std::memory_order_relaxed);
     auto conn = std::make_shared<Connection>(
         worker.loop, std::move(socket), id, peer, options_.connection, handler_,
-        [this, &worker](const ConnectionPtr& closed) {
+        [this, &worker, address](const ConnectionPtr& closed) {
             worker.connections.erase(closed->id());
             active_.fetch_sub(1);
+            releaseAddress(address);
         },
         std::move(transform));
     worker.connections.emplace(id, conn);

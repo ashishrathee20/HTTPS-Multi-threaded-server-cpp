@@ -174,4 +174,25 @@ routing::Middleware requestLogger(LogSink sink) {
     };
 }
 
+// ---- rate limiting --------------------------------------------------------------------
+
+routing::Middleware rateLimit(std::shared_ptr<security::RateLimiter> limiter, RateLimitKey key) {
+    if (!limiter) throw std::invalid_argument("rateLimit: no limiter");
+    if (!key) key = [](const Request& req) { return req.remoteAddress; };
+    return [limiter = std::move(limiter), key = std::move(key)](Request& req, Response& res,
+                                                                const routing::Next& next) {
+        const std::string k = key(req);
+        if (!k.empty()) {
+            const auto decision = limiter->take(k);
+            if (!decision.allowed) {
+                res = Response(StatusCode::TooManyRequests, "too many requests\n",
+                               "text/plain; charset=utf-8");
+                res.setHeader("Retry-After", std::to_string(decision.retryAfter.count()));
+                return;
+            }
+        }
+        next();
+    };
+}
+
 }  // namespace hs::middleware

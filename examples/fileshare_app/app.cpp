@@ -155,6 +155,11 @@ UpstreamResult defaultFestivoFetch(const std::string& pathAndQuery) {
 FileshareApp::FileshareApp(AppConfig config)
     : config_(std::move(config)), hasher_(config_.pbkdf2Iterations) {
     if (!config_.festivoFetch) config_.festivoFetch = defaultFestivoFetch;
+    if (!config_.clock) config_.clock = [] { return std::chrono::steady_clock::now(); };
+    loginByAddress_ =
+        std::make_unique<hs::security::RateLimiter>(config_.loginPerAddress, config_.clock);
+    loginByAccount_ =
+        std::make_unique<hs::security::RateLimiter>(config_.loginPerAccount, config_.clock);
     fs::create_directories(config_.dataDir / "user_data");
     loadUsers();
     buildRoutes();
@@ -351,6 +356,20 @@ void FileshareApp::buildRoutes() {
         const std::string& user = form["username"];
         const std::string& password = form["password"];
 
+        // Throttle before hashing: a refused attempt costs no PBKDF2 work. The address
+        // bucket is checked first so a flood doesn't also drain the account's budget.
+        auto decision =
+            loginByAddress_->take(req.remoteAddress.empty() ? "unknown" : req.remoteAddress);
+        if (decision.allowed) decision = loginByAccount_->take("account:" + user);
+        if (!decision.allowed) {
+            res = Response(StatusCode::TooManyRequests,
+                           "Too many sign-in attempts. Try again in " +
+                               std::to_string(decision.retryAfter.count()) + " seconds.\n",
+                           "text/plain; charset=utf-8");
+            res.setHeader("Retry-After", std::to_string(decision.retryAfter.count()));
+            return;
+        }
+
         bool ok = false;
         if (isValidUsername(user) && !password.empty()) {
             std::optional<std::string> stored;
@@ -374,6 +393,8 @@ void FileshareApp::buildRoutes() {
             return;
         }
 
+        loginByAccount_->reset("account:" +
+                               user);  // a correct password clears the account's budget
         if (const auto old = req.attribute("session")) dropSession(*old);  // no session fixation
         std::string csrf;
         const std::string token = createSession(user, csrf);

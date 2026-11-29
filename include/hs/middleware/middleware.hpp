@@ -1,9 +1,11 @@
 #pragma once
 
 #include "hs/routing/router.hpp"
+#include "hs/security/rate_limiter.hpp"
 
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -61,5 +63,16 @@ using LogSink = std::function<void(std::string_view line)>;
 /// contains only visible ASCII, so it can't inject fake log lines.
 /// The default sink writes to std::clog, one whole line at a time.
 [[nodiscard]] routing::Middleware requestLogger(LogSink sink = {});
+
+// ---- rate limiting --------------------------------------------------------------------
+
+/// Which bucket a request draws from. Empty: not limited.
+using RateLimitKey = std::function<std::string(const http::Request&)>;
+
+/// Refuses requests over the limiter's budget with 429 Too Many Requests and a
+/// Retry-After header, before any later middleware or handler runs. The default key
+/// is the client's address (Request::remoteAddress).
+[[nodiscard]] routing::Middleware rateLimit(std::shared_ptr<security::RateLimiter> limiter,
+                                            RateLimitKey key = {});
 
 }  // namespace hs::middleware
