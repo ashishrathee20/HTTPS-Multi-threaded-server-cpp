@@ -69,6 +69,21 @@ curl --cacert cert.pem https://localhost:8443/hello       # verified TLS 1.3
 kill -INT %1
 ```
 
+**The file-sharing app** (the legacy login / file browser / holiday app, ported; HTTPS only):
+
+```bash
+mkdir -p data/user_data/alice && echo "alice:choose-a-password" > data/users.txt   # hashed on first start
+echo hello > data/user_data/alice/notes.txt
+./build/debug/examples/fileshare_app --data data --cert cert.pem --key key.pem --port 8443
+# open https://localhost:8443
+```
+
+With a self-signed certificate the browser shows "Not secure" and asks you to proceed once. Everything works anyway. To get the normal padlock on Windows, trust your own development certificate (current user only; remove it later with `certmgr.msc`):
+
+```powershell
+certutil -user -addstore Root "\\wsl.localhost\Ubuntu\home\<you>\path\to\cert.pem"
+```
+
 **Fuzz the HTTP parser** (Clang):
 
 ```bash
@@ -101,7 +116,7 @@ include/hs/     public headers, one folder per module (utils, networking, concur
                 middleware, security, filesystem)
 src/            implementation, mirroring include/hs/; platform code in src/<module>/platform/
 tests/          unit/ (no network), integration/ (loopback TCP), stress/ (run these under TSan), support/
-examples/       runnable programs (echo_server, http_hello)
+examples/       runnable programs (echo_server, http_hello, fileshare_app)
 fuzz/           libFuzzer targets and seed corpora (Clang)
 legacy/         the original Windows server (kept building until the new engine reaches parity)
 scripts/        developer scripts

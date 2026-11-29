@@ -41,6 +41,7 @@ enum class StatusCode : std::uint16_t {
 
     InternalServerError = 500,
     NotImplemented = 501,
+    BadGateway = 502,
     ServiceUnavailable = 503,
     HttpVersionNotSupported = 505,
 };

@@ -16,7 +16,10 @@ struct SecurityHeadersOptions {
     /// Sent unless the handler set its own Content-Security-Policy. Empty disables it.
     std::string contentSecurityPolicy =
         "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
-    std::string referrerPolicy = "no-referrer";
+    // "same-origin": other sites get no referrer at all. Not "no-referrer": under that
+    // policy browsers send `Origin: null` even on same-site form POSTs (Fetch spec,
+    // "serializing a request origin"), which breaks Origin-based CSRF checks.
+    std::string referrerPolicy = "same-origin";
     bool denyFraming = true;  // X-Frame-Options: DENY (for browsers without frame-ancestors)
     /// Strict-Transport-Security max-age. 0 = don't send. Only enable on HTTPS: once a
     /// browser has seen it, plain-HTTP access to the host fails until it expires.

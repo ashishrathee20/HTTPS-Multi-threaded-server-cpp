@@ -127,10 +127,28 @@ Verified: 289 tests (14 new TLS tests) across the Linux matrix, and natively on 
 - ☑ Build fixes found on the way: a static OpenSSL needs `Threads` and `ZLIB` found before `find_package(OpenSSL)`; the streaming pacing test read 64 MiB under a 20 s limit, too tight for TSan on a loaded machine (now 24 MiB, still 3x the asserted bound, and 60 s).
 - Not done: client-certificate authentication (mTLS), OCSP stapling, SNI-based multiple certificates, certificate hot-reload. Listed for later; none is needed for the example app.
 
-## Phase 8b: Example-app migration ☐
+## Phase 8b: Example-app migration ☑ (Linux + Windows)
 
-- ☐ `examples/fileshare_app` on the new API over HTTPS: login (session cookie, CSRF token), per-user file browser and download, holiday lookup; fixes S5, S6, S9, S10, S14
-- ☐ Retire `legacy_server` after feature parity (requires owner approval)
+Verified: 331 tests (42 new) across the Linux matrix and natively on Windows; clang-tidy 0 findings. Run for real over HTTPS with curl: login with the form token, file view and download, key save, logout, and a live call to `api.getfestivo.com` (its public certificate verified through the system trust store; the fake key was rejected and reported as such).
+
+**8b-1 (library):**
+- ☑ `security::PasswordHasher`: PBKDF2-SHA256 in the legacy `users.txt` format (checked against a hash computed independently with Python), 600k iterations by default, re-hash on login when weaker, constant-time comparison, dummy verification for unknown users (S7)
+- ☑ `utils::parseJson`: strict RFC 8259 reader with limits; round-trip fuzz target (5.4M executions, no findings)
+- ☑ `client::httpsGet`: verified HTTPS client (system store incl. Windows ROOT, or a CA file), deadlines, size cap, strict framing. Three Windows/dual-stack bugs found and fixed on the way (refused `::1` retried until timeout; `BIO_connect` silently re-enabling blocking mode; refused non-blocking connects signalled through the error set on Windows).
+
+**8b-2 (`examples/fileshare_app`):** the legacy login, per-user file browser and download, and holiday lookup, rebuilt on the router, middleware, static files and TLS, HTTPS only:
+- ☑ Accounts: `users.txt` compatible with the legacy server; plaintext entries hashed on start (rewritten atomically, 0600)
+- ☑ Sessions: `__Host-session` cookie (Secure, HttpOnly, SameSite=Lax), 256-bit tokens, absolute and idle expiry, new token at every login, logout by POST
+- ☑ CSRF (S9): double-submit token on the login form, per-session token (header) on every other POST, plus an Origin check
+- ☑ XSS (S5, S6): pages use `textContent` only; no inline scripts or styles, so the strict CSP applies; a user's own HTML/SVG is served with `Content-Security-Policy: sandbox`, so it can't run script on the app's origin
+- ☑ Files: one `PathGuard` per request rooted at the user's folder (isolation, traversal, dotfiles, symlinks); RFC 6266 download names; streaming, ETag and Range inherited from Phase 7
+- ☑ Festivo key (S10): accepted only in a POST body, stored in `secrets/` (outside anything served, 0600), never returned (only a hint), never accepted from a URL; S14: no raw upstream body is echoed; upstream status reported honestly (rejected key → 400, unreachable → 502)
+- ☑ Tests (`hs_fileshare_tests`, 21): account upgrade and legacy hashes, login and CSRF, cookie attributes, CSP-compatible pages, isolation and a traversal corpus per user, sandboxed viewing, download names, logout, fresh sessions, idle expiry, key handling, holiday lookup with a fake upstream
+- ☑ Mutation-checked: CSRF always passing, login token unchecked, Origin unchecked, logout keeping the session, files served from the shared root, no sandbox, full key returned, idle timeout ignored, plaintext kept: each caught
+- ☑ Found by testing in a real browser (Chrome on Windows), after every automated test had passed: the login form was refused as cross-site. The cause was the `Referrer-Policy: no-referrer` default from Phase 6: under it, browsers send `Origin: null` on same-site *form* POSTs (Fetch spec), which the Origin check rejected. curl doesn't apply referrer policy, so no test saw it. Fixed by making `same-origin` the library default (other sites still get no referrer); a new test encodes the browser's behavior. Login refusals now also name the exact failed check, which is what made this diagnosable in one round trip.
+- Not covered by an automated test: the timing equality of unknown-user logins (too noisy to assert); the code path is unit-tested
+- ☐ Rate limiting logins (S3): Phase 9
+- ☐ Retire `legacy_server`: the port is at feature parity, but retiring it is the owner's decision
 
 ## Phase 9: Security hardening ☐
 

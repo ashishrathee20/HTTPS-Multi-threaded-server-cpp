@@ -7,3 +7,16 @@ foreach(example echo_server http_hello)
     target_link_libraries(${example} PRIVATE hs::core hs_example_support)
     hs_set_warnings(${example})
 endforeach()
+
+# The legacy login / file browser / holiday app on the new engine (needs TLS).
+# Split into a library so the integration tests exercise the real routes.
+if(HS_HAS_TLS)
+    add_library(fileshare_core STATIC fileshare_app/app.cpp fileshare_app/pages.cpp)
+    target_include_directories(fileshare_core PUBLIC fileshare_app)
+    target_link_libraries(fileshare_core PUBLIC hs::core)
+    hs_set_warnings(fileshare_core)
+
+    add_executable(fileshare_app fileshare_app/main.cpp)
+    target_link_libraries(fileshare_app PRIVATE fileshare_core hs_example_support)
+    hs_set_warnings(fileshare_app)
+endif()

@@ -79,6 +79,12 @@ if(HAS_NETWORKING)
                     integration/tls/https_client_test.cpp
                     unit/security/password_test.cpp
             LIBS hs_test_support)
+
+        if(TARGET fileshare_core)
+            hs_add_test(hs_fileshare_tests LABEL integration
+                SOURCES integration/fileshare/fileshare_test.cpp
+                LIBS hs_test_support fileshare_core)
+        endif()
     endif()
 
     hs_add_test(hs_stress_tests LABEL stress

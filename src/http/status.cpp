@@ -62,6 +62,8 @@ std::string_view reasonPhrase(StatusCode s) noexcept {
             return "Internal Server Error";
         case StatusCode::NotImplemented:
             return "Not Implemented";
+        case StatusCode::BadGateway:
+            return "Bad Gateway";
         case StatusCode::ServiceUnavailable:
             return "Service Unavailable";
         case StatusCode::HttpVersionNotSupported:

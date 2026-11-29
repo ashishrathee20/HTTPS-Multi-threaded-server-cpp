@@ -302,7 +302,7 @@ TEST(SecurityHeaders, AddsDefaultsWithoutOverridingTheHandler) {
     const auto& h = res.response.headers();
     EXPECT_EQ(h.get("x-content-type-options"), "nosniff");
     EXPECT_EQ(h.get("x-frame-options"), "DENY");
-    EXPECT_EQ(h.get("referrer-policy"), "no-referrer");
+    EXPECT_EQ(h.get("referrer-policy"), "same-origin");
     EXPECT_EQ(h.get("content-security-policy"), "mine");
     EXPECT_FALSE(h.contains("strict-transport-security")) << "HSTS is opt-in (HTTPS only)";
 }
