@@ -6,6 +6,7 @@
 //   curl -i --data-binary 'some data' http://127.0.0.1:8080/echo
 //   curl -i -X DELETE http://127.0.0.1:8080/hello      # 405 with Allow
 //   curl -i http://127.0.0.1:8080/static/              # files from static-dir, if given
+//   curl http://127.0.0.1:8080/metrics                 # Prometheus metrics
 //
 // With a certificate and key it serves HTTPS instead (and sends HSTS):
 //   scripts/gen-dev-cert.sh && http_hello 8443 0 - cert.pem key.pem
@@ -17,6 +18,9 @@
 #include "hs/filesystem/static_files.hpp"
 #include "hs/http/server.hpp"
 #include "hs/middleware/middleware.hpp"
+#include "hs/monitoring/logger.hpp"
+#include "hs/monitoring/metrics.hpp"
+#include "hs/monitoring/server_metrics.hpp"
 #include "hs/routing/router.hpp"
 #ifdef HS_HAS_TLS
 #include "hs/security/tls.hpp"
@@ -28,6 +32,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -39,9 +44,12 @@ namespace {
 using hs::http::Request;
 using hs::http::Response;
 
-hs::routing::Router makeRouter(const char* staticDir, bool https) {
+hs::routing::Router makeRouter(const char* staticDir, bool https, hs::monitoring::Registry& metrics,
+                               const std::shared_ptr<hs::monitoring::Logger>& logger) {
     hs::routing::Router router;
-    router.use(hs::middleware::requestLogger());
+    router.use(hs::middleware::requestId());
+    router.use(hs::middleware::accessLog(logger));
+    router.use(hs::middleware::httpMetrics(metrics));
     hs::middleware::SecurityHeadersOptions headers;
     if (https) headers.hstsMaxAge = std::chrono::hours(24 * 180);  // only ever over HTTPS
     router.use(hs::middleware::securityHeaders(headers));
@@ -68,6 +76,8 @@ hs::routing::Router makeRouter(const char* staticDir, bool https) {
         res.setHeader("Content-Type", "application/octet-stream");
         res.setBody(req.body);
     });
+
+    router.get("/metrics", hs::middleware::metricsHandler(metrics));
 
     if (staticDir != nullptr) {
         router.get("/static/*path",
@@ -108,9 +118,11 @@ int main(int argc, char** argv) {
 #endif
     }
 
+    hs::monitoring::Registry metrics;  // declared before the server: it outlives it
+    auto logger = std::make_shared<hs::monitoring::Logger>(hs::monitoring::Logger::Options{});
     std::optional<hs::routing::Router> built;
     try {
-        built.emplace(makeRouter(staticDir, https));
+        built.emplace(makeRouter(staticDir, https, metrics, logger));
     } catch (const std::invalid_argument& e) {
         std::cerr << "error: " << e.what() << '\n';
         return EXIT_FAILURE;
@@ -122,6 +134,7 @@ int main(int argc, char** argv) {
     options.workerThreads = workers;
 
     hs::http::HttpServer server(options, router.handler());
+    hs::monitoring::registerServerMetrics(metrics, server);
     try {
         server.start();
     } catch (const std::system_error& e) {

@@ -120,7 +120,9 @@ HttpServer::Stats HttpServer::stats() const {
             .timeouts = timeouts_.load(),
             .rejectedBusy = rejectedBusy_.load(),
             .handlerErrors = handlerErrors_.load(),
-            .streamErrors = streamErrors_.load()};
+            .streamErrors = streamErrors_.load(),
+            .workerQueueDepth = pool_ ? pool_->stats().queued : 0,
+            .busyWorkers = pool_ ? pool_->stats().busy : 0};
 }
 
 HttpServer::ConnState& HttpServer::state(const net::ConnectionPtr& conn) {

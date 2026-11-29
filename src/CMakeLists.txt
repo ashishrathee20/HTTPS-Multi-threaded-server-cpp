@@ -14,6 +14,8 @@ add_library(hs_core
     http/static_support.cpp
     security/path_guard.cpp
     security/rate_limiter.cpp
+    monitoring/metrics.cpp
+    monitoring/logger.cpp
     filesystem/static_files.cpp)
 add_library(hs::core ALIAS hs_core)
 
@@ -34,7 +36,8 @@ if(NOT HS_NETWORKING_BACKEND STREQUAL "none")
         networking/event_loop.cpp
         networking/connection.cpp
         networking/tcp_server.cpp
-        http/server.cpp)  # HttpServer needs TcpServer
+        http/server.cpp  # HttpServer needs TcpServer
+        monitoring/server_metrics.cpp)
 endif()
 
 # ---- TLS (OpenSSL) ------------------------------------------------------------------

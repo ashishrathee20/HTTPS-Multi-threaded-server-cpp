@@ -53,6 +53,8 @@ set(UNIT_SOURCES
     unit/http/static_support_test.cpp
     unit/security/rate_limiter_test.cpp
     unit/cache/lru_cache_test.cpp
+    unit/monitoring/metrics_test.cpp
+    unit/monitoring/logger_test.cpp
     unit/security/path_guard_test.cpp
     unit/filesystem/static_files_test.cpp)
 if(HAS_NETWORKING)
@@ -74,6 +76,7 @@ if(HAS_NETWORKING)
                 integration/http/streaming_test.cpp
                 integration/http/static_files_test.cpp
                 security/attacks_test.cpp
+                integration/http/observability_test.cpp
         LIBS hs_test_support)
 
     if(HS_HAS_TLS)

@@ -9,6 +9,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -192,6 +193,130 @@ routing::Middleware rateLimit(std::shared_ptr<security::RateLimiter> limiter, Ra
             }
         }
         next();
+    };
+}
+
+// ---- observability ----------------------------------------------------------------------
+
+namespace {
+
+bool isValidRequestId(std::string_view id) {
+    return !id.empty() && id.size() <= 64 && std::ranges::all_of(id, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+               c == '.' || c == '_' || c == '-';
+    });
+}
+
+// Request IDs correlate log lines; they are not secrets, so a fast per-thread PRNG
+// seeded from random_device is enough (and keeps this free of OpenSSL).
+std::string newRequestId() {
+    thread_local std::mt19937_64 rng{std::random_device{}()};
+    constexpr std::string_view kHex = "0123456789abcdef";
+    std::uint64_t v = rng();
+    std::string id(16, '0');
+    for (auto it = id.rbegin(); it != id.rend(); ++it, v >>= 4U) *it = kHex[v & 0xFU];
+    return id;
+}
+
+std::string_view statusMethod(const Request& req) {
+    switch (req.methodId) {
+        case http::Method::Get:
+            return "GET";
+        case http::Method::Head:
+            return "HEAD";
+        case http::Method::Post:
+            return "POST";
+        case http::Method::Put:
+            return "PUT";
+        case http::Method::Patch:
+            return "PATCH";
+        case http::Method::Delete:
+            return "DELETE";
+        case http::Method::Options:
+            return "OPTIONS";
+        default:
+            return "OTHER";  // bounded label values
+    }
+}
+
+}  // namespace
+
+routing::Middleware requestId() {
+    return [](Request& req, Response& res, const routing::Next& next) {
+        const auto incoming = req.headers.get("x-request-id");
+        const std::string id =
+            incoming && isValidRequestId(*incoming) ? std::string(*incoming) : newRequestId();
+        req.setAttribute("request_id", id);
+        next();
+        res.setHeader("X-Request-Id", id);
+    };
+}
+
+routing::Middleware httpMetrics(monitoring::Registry& registry) {
+    auto& requests = registry.counterFamily(
+        "hs_http_requests_total", "HTTP requests by method and status code", {"method", "code"});
+    auto& latency = registry.histogram("hs_http_request_duration_seconds",
+                                       "Time from routing to response, in seconds",
+                                       monitoring::Histogram::latencyBuckets());
+    auto& inFlight =
+        registry.gauge("hs_http_requests_in_flight", "Requests currently being handled");
+    return
+        [&requests, &latency, &inFlight](Request& req, Response& res, const routing::Next& next) {
+            const auto start = std::chrono::steady_clock::now();
+            inFlight.inc();
+            int status = 500;
+            try {
+                next();
+                status = http::toInt(res.status());
+            } catch (...) {
+                inFlight.dec();
+                requests.with({std::string(statusMethod(req)), "500"}).inc();
+                throw;
+            }
+            inFlight.dec();
+            const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+            latency.observe(elapsed.count());
+            requests.with({std::string(statusMethod(req)), std::to_string(status)}).inc();
+        };
+}
+
+routing::Middleware accessLog(std::shared_ptr<monitoring::Logger> logger) {
+    if (!logger) throw std::invalid_argument("accessLog: no logger");
+    return [logger = std::move(logger)](Request& req, Response& res, const routing::Next& next) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto write = [&](int status, std::uint64_t bytes) {
+            const std::chrono::duration<double, std::milli> ms =
+                std::chrono::steady_clock::now() - start;
+            std::array<char, 32> buf{};
+            const auto [end, ec] = std::to_chars(buf.data(), buf.data() + buf.size(), ms.count(),
+                                                 std::chars_format::fixed, 3);
+            logger->info(
+                "request",
+                {{"method", req.method},
+                 {"path", req.rawPath},
+                 {"status", std::to_string(status)},
+                 {"bytes", std::to_string(bytes)},
+                 {"duration_ms", std::string(buf.data(), ec == std::errc{} ? end : buf.data())},
+                 {"client", req.remoteAddress},
+                 {"request_id", std::string(req.attribute("request_id").value_or("-"))}});
+        };
+        try {
+            next();
+        } catch (...) {
+            write(500, 0);
+            throw;
+        }
+        const auto& source = res.bodySource();
+        write(http::toInt(res.status()),
+              source ? source->size().value_or(0) : std::uint64_t{res.body().size()});
+    };
+}
+
+routing::Handler metricsHandler(const monitoring::Registry& registry) {
+    return [&registry](Request& /*req*/, Response& res) {
+        res.setHeader("Content-Type", monitoring::kPrometheusContentType);
+        res.setHeader("Cache-Control", "no-store");
+        res.setBody(registry.render());
     };
 }
 

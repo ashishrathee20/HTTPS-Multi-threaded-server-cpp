@@ -174,11 +174,15 @@ Verified: 359 tests (12 new) across the Linux matrix and natively on Windows; cl
 - ☑ Mutation-checked: serving a hit without the freshness check, evicting the most recent entry, not releasing bytes, ignoring the TTL, flushing the shard for an oversized entry, never consulting the cache: each caught.
 - **Off by default.** The roadmap's rule stands: it is switched on only if the Phase 13 benchmarks show a win. The OS page cache already keeps hot files in memory, so the gain may be small.
 
-## Phase 11: Monitoring ☐
+## Phase 11: Monitoring ☑ (Linux + Windows)
 
-- ☐ Structured logger (JSON lines or logfmt, with levels, timestamps and request IDs); async sink
-- ☐ Metrics registry → `GET /metrics` in Prometheus text format (connections, requests by status, latency histogram, queue depth, cache hit rate)
-- ☐ Redaction rules (see [SECURITY.md](SECURITY.md))
+Verified: 374 tests (15 new) across the Linux matrix and natively on Windows; clang-tidy 0 findings. Live with `http_hello`: request IDs on every response, `/metrics` showing real traffic, one access-log line per request, the query string never logged.
+
+- ☑ `monitoring::Registry`: counters, gauges, histograms and labeled families (lock-free updates; a lock only to create a new label combination), scrape-time callbacks, Prometheus text format 0.0.4 with escaped label values and validated names
+- ☑ `monitoring::Logger`: logfmt lines with UTC timestamps and levels, written by a background thread through a bounded queue. A full queue drops and counts lines instead of blocking the caller. Values are quoted and escaped so data can't forge lines or fields; secret-looking field names are redacted.
+- ☑ Middleware: `requestId()` (keeps a well-formed incoming `X-Request-Id`, replaces anything else), `httpMetrics()` (requests by method and status, latency histogram, in-flight gauge), `accessLog()` (method, raw path, status, bytes, duration, client, request ID), and `metricsHandler()` for `GET /metrics`
+- ☑ `registerServerMetrics()` (connections, rejections, parse errors, timeouts, 503s, handler and stream errors, worker queue depth and busy workers) and `registerCacheMetrics()` (hits, misses, evictions, expirations, entries, bytes)
+- ☑ Mutation-checked: junk request IDs accepted, no redaction, log values unquoted, exclusive histogram buckets, drops not counted, label values unescaped, the query string logged: each caught.
 
 ## Phase 12: Test consolidation ☐
 

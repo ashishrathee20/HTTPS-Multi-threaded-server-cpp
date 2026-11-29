@@ -1,5 +1,7 @@
 #pragma once
 
+#include "hs/monitoring/logger.hpp"
+#include "hs/monitoring/metrics.hpp"
 #include "hs/routing/router.hpp"
 #include "hs/security/rate_limiter.hpp"
 
@@ -74,5 +76,25 @@ using RateLimitKey = std::function<std::string(const http::Request&)>;
 /// is the client's address (Request::remoteAddress).
 [[nodiscard]] routing::Middleware rateLimit(std::shared_ptr<security::RateLimiter> limiter,
                                             RateLimitKey key = {});
+
+// ---- observability ----------------------------------------------------------------------
+
+/// Gives every request an ID: request attribute "request_id" and response header
+/// X-Request-Id. A well-formed incoming X-Request-Id (1-64 of A-Z a-z 0-9 . _ -) is
+/// kept, so one request can be traced across services; anything else is replaced, so
+/// a client can't push arbitrary text into logs through it.
+[[nodiscard]] routing::Middleware requestId();
+
+/// Request count by method and status (hs_http_requests_total), latency histogram
+/// (hs_http_request_duration_seconds) and in-flight gauge. Registers its metrics in
+/// `registry`, which must outlive the middleware.
+[[nodiscard]] routing::Middleware httpMetrics(monitoring::Registry& registry);
+
+/// One structured line per request through `logger`: method, raw path, status, bytes,
+/// duration, client address and request ID. Never the query string, headers or body.
+[[nodiscard]] routing::Middleware accessLog(std::shared_ptr<monitoring::Logger> logger);
+
+/// GET handler serving `registry` in the Prometheus text format.
+[[nodiscard]] routing::Handler metricsHandler(const monitoring::Registry& registry);
 
 }  // namespace hs::middleware

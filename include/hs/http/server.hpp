@@ -51,12 +51,14 @@ using Handler = std::function<void(Request&, Response&)>;
 class HttpServer {
 public:
     struct Stats {
-        std::uint64_t requests = 0;       // complete requests handed to the handler
-        std::uint64_t parseErrors = 0;    // rejected as malformed
-        std::uint64_t timeouts = 0;       // 408
-        std::uint64_t rejectedBusy = 0;   // 503 from a full worker queue
-        std::uint64_t handlerErrors = 0;  // 500 from a throwing handler
-        std::uint64_t streamErrors = 0;   // body source failed mid-response (connection closed)
+        std::uint64_t requests = 0;        // complete requests handed to the handler
+        std::uint64_t parseErrors = 0;     // rejected as malformed
+        std::uint64_t timeouts = 0;        // 408
+        std::uint64_t rejectedBusy = 0;    // 503 from a full worker queue
+        std::uint64_t handlerErrors = 0;   // 500 from a throwing handler
+        std::uint64_t streamErrors = 0;    // body source failed mid-response (connection closed)
+        std::size_t workerQueueDepth = 0;  // requests waiting for a worker
+        std::size_t busyWorkers = 0;       // workers running a handler
     };
 
     HttpServer(HttpServerOptions options, Handler handler);

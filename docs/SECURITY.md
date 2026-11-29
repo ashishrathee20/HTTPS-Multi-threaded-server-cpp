@@ -80,3 +80,15 @@ These are the controls the redesign will provide. Each one gets a test under `te
 Untrusted paths reach the filesystem only through `security::PathGuard`, which has three independent layers: syntax rules, a component-by-component walk that refuses symlinks unless they're enabled, and a canonical containment check that re-applies the syntax rules to the real names. Each layer alone stops the traversal corpus in `tests/unit/security/path_guard_test.cpp` and the raw request targets in `tests/integration/http/static_files_test.cpp`. Refused and missing paths both return the same 404, so probing reveals nothing. Dotfiles are hidden by default.
 
 Known limitation: checking a path and then opening it is not atomic. Someone who can write inside the served tree could swap a directory for a symlink between the two. Only serve trees that untrusted users can't modify.
+
+## Logging and metrics (new engine, Phase 11)
+
+Redaction rules, enforced in code and tested:
+
+- Access logs record the **raw path only**. Query strings, request headers and bodies are never logged: they carry tokens, passwords and personal data.
+- `monitoring::Logger` replaces the value of any field whose name looks like a secret (`password`, `passwd`, `secret`, `token`, `authorization`, `cookie`, `api_key`, `apikey`, `session`, `csrf`) with `[REDACTED]`, whatever the caller passes.
+- Values are quoted and escaped, so a newline or quote in data can't forge an extra log line or field.
+- An incoming `X-Request-Id` is kept only if it is 1-64 characters of `A-Z a-z 0-9 . _ -`; anything else is replaced.
+- Metrics carry no request data: label values are fixed sets (method, status code), so neither secrets nor unbounded cardinality reach `/metrics`.
+- `/metrics` reveals operational information (traffic, errors, load). Expose it only on a trusted network or behind authentication.
+
