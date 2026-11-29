@@ -6,7 +6,10 @@ add_library(hs_core
     http/headers.cpp
     http/request.cpp
     http/parser.cpp
-    http/response.cpp)
+    http/response.cpp
+    utils/json.cpp
+    routing/router.cpp
+    middleware/middleware.cpp)
 add_library(hs::core ALIAS hs_core)
 
 find_package(Threads REQUIRED)

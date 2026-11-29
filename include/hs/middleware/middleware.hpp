@@ -1,0 +1,62 @@
+#pragma once
+
+#include "hs/routing/router.hpp"
+
+#include <chrono>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace hs::middleware {
+
+// ---- security headers ----------------------------------------------------------------
+
+struct SecurityHeadersOptions {
+    /// Sent unless the handler set its own Content-Security-Policy. Empty disables it.
+    std::string contentSecurityPolicy =
+        "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+    std::string referrerPolicy = "no-referrer";
+    bool denyFraming = true;  // X-Frame-Options: DENY (for browsers without frame-ancestors)
+    /// Strict-Transport-Security max-age. 0 = don't send. Only enable on HTTPS: once a
+    /// browser has seen it, plain-HTTP access to the host fails until it expires.
+    std::chrono::seconds hstsMaxAge{0};
+    bool hstsIncludeSubdomains = false;
+};
+
+/// Adds browser-hardening headers to every response, without overriding any header
+/// the handler already set.
+[[nodiscard]] routing::Middleware securityHeaders(SecurityHeadersOptions options = {});
+
+// ---- CORS ---------------------------------------------------------------------------
+
+struct CorsOptions {
+    /// Exact origins ("https://app.example.com"), or {"*"} for any.
+    std::vector<std::string> allowOrigins{};
+    std::vector<std::string> allowMethods = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"};
+    std::vector<std::string> allowHeaders = {"Content-Type"};
+    std::vector<std::string> exposeHeaders{};
+    bool allowCredentials = false;
+    std::chrono::seconds maxAge{600};
+};
+
+/// Cross-origin resource sharing. Answers preflight requests itself (204 for allowed
+/// origins, 403 otherwise) and adds Access-Control-* headers to responses for allowed
+/// origins. Requests without an Origin header pass through untouched.
+/// Throws std::invalid_argument for an empty origin list, or credentials with "*"
+/// (which browsers reject).
+[[nodiscard]] routing::Middleware cors(CorsOptions options);
+
+// ---- request log ----------------------------------------------------------------------
+
+using LogSink = std::function<void(std::string_view line)>;
+
+/// One logfmt line per request:
+///   method=GET path="/users/42" status=200 bytes=123 duration_ms=0.412
+/// Only the raw (still percent-encoded) path is logged: never the query string,
+/// headers or body, which can carry tokens, passwords or personal data. The raw path
+/// contains only visible ASCII, so it can't inject fake log lines.
+/// The default sink writes to std::clog, one whole line at a time.
+[[nodiscard]] routing::Middleware requestLogger(LogSink sink = {});
+
+}  // namespace hs::middleware

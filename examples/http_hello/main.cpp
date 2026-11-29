@@ -1,13 +1,18 @@
-// Minimal HTTP/1.1 server on hs::http::HttpServer. Runs on Linux and Windows.
+// HTTP/1.1 server with routing and middleware. Runs on Linux and Windows.
 //
 //   http_hello [port=8080] [workers=0]
-//   curl -i http://127.0.0.1:8080/hello?name=you
-//   curl -i -d 'some data' http://127.0.0.1:8080/echo
+//   curl -i 'http://127.0.0.1:8080/hello?name=you'
+//   curl -i http://127.0.0.1:8080/api/users/42
+//   curl -i --data-binary 'some data' http://127.0.0.1:8080/echo
+//   curl -i -X DELETE http://127.0.0.1:8080/hello      # 405 with Allow
 //
 // workers=0 runs handlers on the I/O threads; workers>0 uses a worker pool (and
 // answers 503 when it's saturated). Ctrl+C shuts down gracefully.
 
 #include "hs/http/server.hpp"
+#include "hs/middleware/middleware.hpp"
+#include "hs/routing/router.hpp"
+#include "hs/utils/json.hpp"
 
 #include "example_support.hpp"
 #include <cstdint>
@@ -18,11 +23,15 @@
 
 namespace {
 
-void handle(const hs::http::Request& req, hs::http::Response& res) {
-    using hs::http::Method;
-    using hs::http::StatusCode;
+using hs::http::Request;
+using hs::http::Response;
 
-    if (req.path == "/hello" && (req.methodId == Method::Get || req.methodId == Method::Head)) {
+hs::routing::Router makeRouter() {
+    hs::routing::Router router;
+    router.use(hs::middleware::requestLogger());
+    router.use(hs::middleware::securityHeaders());
+
+    router.get("/hello", [](Request& req, Response& res) {
         std::string name = "world";
         if (const auto query = hs::http::parseQuery(req.query)) {
             for (const auto& [key, value] : *query) {
@@ -32,16 +41,19 @@ void handle(const hs::http::Request& req, hs::http::Response& res) {
         // Plain text: the name is echoed back, so never as HTML.
         res.setHeader("Content-Type", "text/plain; charset=utf-8");
         res.setBody("hello, " + name + "\n");
-        return;
-    }
-    if (req.path == "/echo" && req.methodId == Method::Post) {
+    });
+
+    router.get("/api/users/:id", [](Request& req, Response& res) {
+        hs::utils::JsonWriter json;
+        json.beginObject().key("id").value(req.param("id").value_or("")).endObject();
+        res.setJson(json.str());
+    });
+
+    router.post("/echo", [](Request& req, Response& res) {
         res.setHeader("Content-Type", "application/octet-stream");
         res.setBody(req.body);
-        return;
-    }
-    res.setStatus(StatusCode::NotFound);
-    res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    res.setBody("not found\n");
+    });
+    return router;
 }
 
 }  // namespace
@@ -56,12 +68,14 @@ int main(int argc, char** argv) {
     }
     hs::examples::prepareShutdownSignal();
 
+    const hs::routing::Router router = makeRouter();  // must outlive the server
+
     hs::http::HttpServerOptions options;
     options.tcp.bind = {"127.0.0.1", port};
     options.tcp.ioThreads = 0;  // one per core
     options.workerThreads = workers;
 
-    hs::http::HttpServer server(options, handle);
+    hs::http::HttpServer server(options, router.handler());
     try {
         server.start();
     } catch (const std::system_error& e) {

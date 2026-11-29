@@ -23,6 +23,34 @@ bool Request::keepAlive() const {
     return true;
 }
 
+namespace {
+std::optional<std::string_view> findPair(
+    const std::vector<std::pair<std::string, std::string>>& pairs, std::string_view name) {
+    for (const auto& [key, value] : pairs) {
+        if (key == name) return std::string_view(value);
+    }
+    return std::nullopt;
+}
+}  // namespace
+
+std::optional<std::string_view> Request::param(std::string_view name) const {
+    return findPair(params, name);
+}
+
+std::optional<std::string_view> Request::attribute(std::string_view name) const {
+    return findPair(attributes, name);
+}
+
+void Request::setAttribute(std::string_view name, std::string value) {
+    for (auto& [key, existing] : attributes) {
+        if (key == name) {
+            existing = std::move(value);
+            return;
+        }
+    }
+    attributes.emplace_back(std::string(name), std::move(value));
+}
+
 std::optional<std::vector<std::pair<std::string, std::string>>> parseQuery(std::string_view query) {
     std::vector<std::pair<std::string, std::string>> out;
     while (!query.empty()) {

@@ -84,12 +84,20 @@ Verified: 175 tests (80 new) pass under debug, release, ASan+UBSan and TSan on G
 - ☑ `examples/http_hello`
 - Not claimed: full RFC 9112 compliance. What *is* tested is listed above and in the test names.
 
-## Phase 6: Routing, middleware, example-app migration ☐
+## Phase 6: Routing and middleware ☑ (Linux + Windows)
 
-- ☐ Trie router: `:param`, `*wildcard`, 404/405 with `Allow`, custom error handlers
-- ☐ Middleware chain: logger, CORS, auth (session cookie), security headers
-- ☐ `Response::json()` with a small JSON writer
-- ☐ Port the login, dashboard, files and holiday features to `examples/fileshare_app` on the new API, fixing S5, S6, S9, S10 and S14
+Verified: 218 tests (43 new) across the same Linux matrix and natively on Windows; clang-tidy 0 findings. Exercised with curl through `examples/http_hello`.
+
+- ☑ `hs::routing::Router`: segment trie with static segments, `:param` and trailing `*wildcard`; priority static > param > wildcard with backtracking; the first match that accepts the method wins. Matching decodes each segment separately, so `%2F` stays inside a parameter instead of creating a path segment.
+- ☑ 404, 405 with an `Allow` header built from every matching pattern, HEAD falls back to GET, automatic OPTIONS (204 + `Allow`); custom not-found / method-not-allowed / error handlers (the error handler gets a fresh response, never a half-built one)
+- ☑ Registration errors are exceptions: malformed patterns, wildcard not last, duplicate routes, conflicting parameter names at the same position
+- ☑ Middleware chain `(req, res, next)`: ordered, can short-circuit, can annotate the request (`req.setAttribute`), wraps 404s too; calling `next()` twice is an error
+- ☑ Built-in middleware: `securityHeaders` (nosniff, CSP, frame denial, Referrer-Policy, COOP, opt-in HSTS; never overrides a handler's header; addresses S8 in the new engine), `cors` (exact-origin or `*`, preflight handling, `Vary: Origin`, refuses credentials with `*`), `requestLogger` (logfmt; raw path only: never the query string, headers or body)
+- ☑ `utils::JsonWriter` + `Response::setJson`: RFC 8259 escaping, safe inside `<script>` (escapes `<`, `>`, `&`, U+2028/9), invalid UTF-8 → U+FFFD, shortest round-trip doubles, NaN/inf and structural misuse rejected
+- ☑ Handlers receive a mutable `Request&` (route params, attributes); handlers written against `const Request&` still work
+- ☑ Mutation-checked: static-loses-to-param, no backtracking, params not exposed, no HEAD fallback, CORS always `*`, security headers overriding the handler, logging the query string: each fails tests
+- Found by the new tests: a dangling `std::string_view` in the router (a `?:` mixing `"/"` and `std::string` produced a temporary). Short paths passed by luck; longer ones decoded garbage.
+- ☐ **Moved:** porting the login / file-browser / holiday app to `examples/fileshare_app` (fixing S5, S6, S9, S10, S14) now follows Phase 8. It is a login system, and the new engine has no TLS until then; porting it earlier would mean passwords and session cookies over plain HTTP.
 - ☐ Retire `legacy_server` only after the example app reaches feature parity (requires owner approval)
 
 ## Phase 7: Static files ☐
@@ -108,10 +116,15 @@ Verified: 175 tests (80 new) pass under debug, release, ASan+UBSan and TSan on G
 - ☐ `scripts/gen-dev-cert.sh`
 - ☐ Tests: valid handshake against a generated CA, TLS 1.0/1.1 rejected, wrong-key cert rejected at startup, handshake timeout
 
+## Phase 8b: Example-app migration ☐
+
+- ☐ `examples/fileshare_app` on the new API over HTTPS: login (session cookie, CSRF token), per-user file browser and download, holiday lookup; fixes S5, S6, S9, S10, S14
+- ☐ Retire `legacy_server` after feature parity (requires owner approval)
+
 ## Phase 9: Security hardening ☐
 
 - ☐ Token-bucket rate limiter (per IP), auth-specific limits (fixes S3), dummy-hash verification (fixes S7)
-- ☐ Security-headers middleware (fixes S8)
+- ◐ Security-headers middleware: done in Phase 6; HSTS gets switched on with TLS
 - ☐ `tests/security/`: slowloris, header flood, oversized body, connection flood, smuggling
 
 ## Phase 10: Cache ☐

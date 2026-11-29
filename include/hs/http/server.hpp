@@ -31,7 +31,9 @@ struct HttpServerOptions {
     std::chrono::milliseconds bodyTimeout{30'000};
 };
 
-using Handler = std::function<void(const Request&, Response&)>;
+/// Gets a mutable request so routing and middleware can annotate it (params,
+/// attributes). A callable taking `const Request&` works too.
+using Handler = std::function<void(Request&, Response&)>;
 
 // HTTP/1.1 on top of TcpServer.
 //
@@ -79,7 +81,7 @@ private:
     net::ConnectionHandler makeConnectionHandler();
     void process(const net::ConnectionPtr& conn, std::string& input);
     void dispatch(const net::ConnectionPtr& conn, ConnState& st, Request request);
-    Response runHandler(const Request& request);
+    Response runHandler(Request& request);
     static void deliver(const net::ConnectionPtr& conn, ConnState& st, const std::string& bytes,
                         bool close);
     void reject(const net::ConnectionPtr& conn, ConnState& st, StatusCode status,

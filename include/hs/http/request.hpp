@@ -21,7 +21,8 @@ struct Version {
     friend bool operator==(const Version&, const Version&) = default;
 };
 
-// A parsed request. Produced by Parser; plain data.
+// A parsed request. Produced by Parser; plain data. The router fills `params`, and
+// middleware can attach values in `attributes` (e.g. the authenticated user).
 struct Request {
     std::string method;  // as sent, e.g. "GET"
     Method methodId = Method::Other;
@@ -32,6 +33,15 @@ struct Request {
     Version version;
     Headers headers;
     std::string body;  // de-chunked if it arrived chunked
+
+    /// Route parameters (":id" -> "42", "*rest" -> "a/b"), percent-decoded.
+    std::vector<std::pair<std::string, std::string>> params;
+    /// Free-form values set by middleware for later handlers.
+    std::vector<std::pair<std::string, std::string>> attributes;
+
+    [[nodiscard]] std::optional<std::string_view> param(std::string_view name) const;
+    [[nodiscard]] std::optional<std::string_view> attribute(std::string_view name) const;
+    void setAttribute(std::string_view name, std::string value);
 
     /// HTTP/1.1: persistent unless "Connection: close". HTTP/1.0: only with
     /// "Connection: keep-alive" (RFC 9112 §9.3).

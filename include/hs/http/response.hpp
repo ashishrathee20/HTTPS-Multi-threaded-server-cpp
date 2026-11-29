@@ -27,6 +27,11 @@ public:
 
     [[nodiscard]] const std::string& body() const noexcept { return body_; }
     void setBody(std::string body) { body_ = std::move(body); }
+    /// Sets the body and "Content-Type: application/json" (e.g. from utils::JsonWriter).
+    void setJson(std::string json) {
+        headers_.set("Content-Type", "application/json");
+        body_ = std::move(json);
+    }
 
     /// Throws std::invalid_argument for an invalid name or value, or a framing header.
     void setHeader(std::string_view name, std::string_view value);
@@ -49,9 +54,7 @@ struct SerializeOptions {
     bool headRequest = false;   // send the headers a GET would get, but no body
     bool keepAlive = true;      // false -> "Connection: close"
     bool http10Client = false;  // a kept-alive 1.0 client needs "Connection: keep-alive"
-    // IMF-fixdate; empty -> no Date header. The {} keeps GCC's -Wmissing-field-initializers
-    // quiet for designated initializers that omit it.
-    std::string_view date{};  // NOLINT(readability-redundant-member-init)
+    std::string_view date{};    // IMF-fixdate; empty -> no Date header
 };
 
 /// The complete wire form: status line, headers, blank line, body.

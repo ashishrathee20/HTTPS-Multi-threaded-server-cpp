@@ -202,7 +202,7 @@ void HttpServer::dispatch(const net::ConnectionPtr& conn, ConnState& st, Request
     st.inFlight = true;
     conn->pauseReading();
     const std::weak_ptr<net::Connection> weak = conn;
-    auto task = [this, weak, request = std::move(request), head, keepAlive, http10] {
+    auto task = [this, weak, request = std::move(request), head, keepAlive, http10]() mutable {
         const Response res = runHandler(request);
         const bool close = !keepAlive || res.closeRequested();
         auto bytes =
@@ -225,7 +225,7 @@ void HttpServer::dispatch(const net::ConnectionPtr& conn, ConnState& st, Request
     }
 }
 
-Response HttpServer::runHandler(const Request& request) {
+Response HttpServer::runHandler(Request& request) {
     Response res;
     try {
         (*handler_)(request, res);
