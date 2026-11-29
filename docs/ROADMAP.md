@@ -184,10 +184,29 @@ Verified: 374 tests (15 new) across the Linux matrix and natively on Windows; cl
 - ☑ `registerServerMetrics()` (connections, rejections, parse errors, timeouts, 503s, handler and stream errors, worker queue depth and busy workers) and `registerCacheMetrics()` (hits, misses, evictions, expirations, entries, bytes)
 - ☑ Mutation-checked: junk request IDs accepted, no redaction, log values unquoted, exclusive histogram buckets, drops not counted, label values unescaped, the query string logged: each caught.
 
-## Phase 12: Test consolidation ☐
+## Phase 12: Test consolidation ☑ (Linux + Windows + Valgrind; CI defined but not yet run)
 
-- ☐ Coverage report; fill gaps across unit, integration, stress and security tests
-- ☐ ASan, UBSan and TSan runs green in CI; Valgrind job on Linux
+Verified: 387 tests (13 new) across the Linux matrix and natively on Windows; clang-tidy and clang-format clean. See [TESTING.md](TESTING.md) for how to run every check.
+
+- ☑ Coverage: a `coverage` preset (GCC `--coverage`, atomic counters for the multithreaded tests) and `scripts/coverage_report.py`, which needs only `gcov`. Line coverage went from 91.6% to **93.2%** and function coverage to **97.8%**. Deliberately uncovered paths, such as fd exhaustion and OS-call failures, are listed with reasons in TESTING.md.
+- ☑ Gaps filled with behavior tests:
+  - a throwing handler is still counted, logged and not left in flight
+  - a failing TLS transform releases its connection and per-address slots
+  - FIFOs in the web root are never opened
+  - an unreadable file is a 403
+  - malformed percent-encoding is a 400
+  - wildcard-name conflicts are rejected
+  - an existing `Vary` header is extended
+  - histogram families, NaN/±Inf, HELP escaping, cache metrics, logger escapes and levels, and a throwing log sink
+- ☑ Mutation-checked: all 9 planted bugs caught. Removing the FIFO check hangs a worker thread: the new test is the only guard, since the file-size lookup doesn't refuse FIFOs as assumed.
+- ☑ CI workflow extended:
+  - a coverage job that fails below 90% of lines
+  - the JSON fuzzer added to the fuzz smoke run
+  - the standard `vm.mmap_rnd_bits=28` fix for sanitizers on ubuntu-24.04 runners
+
+  Each command was run locally. The workflow itself has never run: there is no GitHub remote yet.
+- ☑ CI also gets a Valgrind job over every suite.
+- ☑ Valgrind Memcheck (3.26, no suppressions): all 387 tests, 0 errors, 0 bytes definitely or indirectly lost, including the OpenSSL suites. Added as a CI job.
 
 ## Phase 13: Benchmarks ☐
 

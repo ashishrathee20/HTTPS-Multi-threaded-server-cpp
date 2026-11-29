@@ -42,6 +42,17 @@
       }
     },
     {
+      "name": "coverage",
+      "displayName": "Debug + GCC line coverage (gcov); report with scripts/coverage_report.py",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_CXX_FLAGS": "--coverage -fprofile-update=atomic -O0",
+        "CMAKE_EXE_LINKER_FLAGS": "--coverage"
+      }
+    },
+    {
       "name": "msvc",
       "displayName": "Windows / Visual Studio 2022",
       "generator": "Visual Studio 17 2022",
@@ -61,6 +72,7 @@
     { "name": "debug", "configurePreset": "debug" },
     { "name": "release", "configurePreset": "release" },
     { "name": "asan-ubsan", "configurePreset": "asan-ubsan" },
+    { "name": "coverage", "configurePreset": "coverage" },
     { "name": "tsan", "configurePreset": "tsan" },
     { "name": "msvc", "configurePreset": "msvc", "configuration": "Debug" },
     { "name": "mingw-cross", "configurePreset": "mingw-cross" }
@@ -75,6 +87,7 @@
     { "name": "debug", "inherits": "base", "configurePreset": "debug" },
     { "name": "release", "inherits": "base", "configurePreset": "release" },
     { "name": "asan-ubsan", "inherits": "base", "configurePreset": "asan-ubsan" },
+    { "name": "coverage", "inherits": "base", "configurePreset": "coverage" },
     {
       "name": "tsan", "inherits": "base", "configurePreset": "tsan",
       "environment": { "TSAN_OPTIONS": "suppressions=${sourceDir}/tests/tsan.supp halt_on_error=1" }

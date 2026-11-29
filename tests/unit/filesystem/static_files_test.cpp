@@ -6,7 +6,13 @@
 
 #include "temp_dir.hpp"
 #include <array>
+#include <filesystem>
 #include <string>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace hs::filesystem {
 namespace {
@@ -219,6 +225,27 @@ TEST_F(StaticFilesTest, FilesAboveTheSizeLimitBypassTheCache) {
 TEST(StaticFiles, RootMustExist) {
     EXPECT_THROW((void)staticFiles({.root = "/definitely/not/a/real/dir"}), std::invalid_argument);
 }
+
+#ifndef _WIN32
+// A FIFO (or device, or socket) inside the web root must never be opened: reading a FIFO
+// with no writer blocks the worker thread forever.
+TEST_F(StaticFilesTest, NonRegularFilesAreNotServed) {
+    const auto fifo = dir_.path() / "files" / "pipe";
+    ASSERT_EQ(::mkfifo(fifo.c_str(), 0600), 0);
+    EXPECT_EQ(http::toInt(get("/static/files/pipe", "files/pipe").status()), 404);
+}
+
+TEST_F(StaticFilesTest, AnUnreadableFileIs403) {
+    if (::geteuid() == 0) GTEST_SKIP() << "root can read any file";
+    dir_.write("files/locked.txt", "private");
+    const auto locked = dir_.path() / "files" / "locked.txt";
+    std::filesystem::permissions(locked, std::filesystem::perms::none);
+    const Response res = get("/static/files/locked.txt", "files/locked.txt");
+    std::filesystem::permissions(locked, std::filesystem::perms::owner_all);  // let cleanup work
+    EXPECT_EQ(http::toInt(res.status()), 403);
+    EXPECT_EQ(res.body().find("private"), std::string::npos);
+}
+#endif
 
 }  // namespace
 }  // namespace hs::filesystem

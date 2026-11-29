@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -101,6 +102,39 @@ TEST(Metrics, ConcurrentUpdatesAreExact) {
     EXPECT_EQ(s.count, 80000U);
     EXPECT_EQ(s.cumulative[0], 40000U);
     EXPECT_EQ(fam.with({"0"}).value() + fam.with({"1"}).value(), 80000.0);
+}
+
+TEST(Metrics, HistogramFamiliesPutLeAfterTheirOwnLabels) {
+    Registry r;
+    auto& fam = r.histogramFamily("app_op_seconds", "Op latency", {"op"}, {0.5});
+    fam.with({"read"}).observe(0.25);
+    fam.with({"read"}).observe(2);
+    const std::string text = r.render();
+    for (const char* want :
+         {"# TYPE app_op_seconds histogram\n", "app_op_seconds_bucket{op=\"read\",le=\"0.5\"} 1\n",
+          "app_op_seconds_bucket{op=\"read\",le=\"+Inf\"} 2\n",
+          "app_op_seconds_sum{op=\"read\"} 2.25\n", "app_op_seconds_count{op=\"read\"} 2\n"}) {
+        EXPECT_NE(text.find(want), std::string::npos) << want << " missing from:\n" << text;
+    }
+    EXPECT_THROW(r.histogramFamily("bad_a", "x", {"le"}, {1}), std::invalid_argument)
+        << "'le' is reserved for the bucket bound";
+    EXPECT_THROW(r.histogramFamily("bad_b", "x", {"op"}, {2, 1}), std::invalid_argument)
+        << "bounds must increase";
+}
+
+TEST(Metrics, SpecialValuesAndHelpTextAreSpelledOutSafely) {
+    Registry r;
+    r.gauge("g_nan", "x").set(std::numeric_limits<double>::quiet_NaN());
+    r.gauge("g_pos", "x").set(std::numeric_limits<double>::infinity());
+    r.gauge("g_neg", "x").set(-std::numeric_limits<double>::infinity());
+    r.counter("c_help", R"(files under C:\data)").inc();
+    const std::string text = r.render();
+    for (const char* want :
+         {"g_nan NaN\n", "g_pos +Inf\n", "g_neg -Inf\n", R"(# HELP c_help files under C:\\data)"}) {
+        EXPECT_NE(text.find(want), std::string::npos) << want << " missing from:\n" << text;
+    }
+    EXPECT_THROW(r.counter("c_two_lines", "a\nb"), std::invalid_argument)
+        << "a newline in HELP would end the line early";
 }
 
 }  // namespace

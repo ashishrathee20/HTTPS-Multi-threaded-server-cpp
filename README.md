@@ -109,6 +109,10 @@ scripts/gen-dev-cert.sh      # writes ./cert.pem and ./key.pem
 
 ---
 
+## Testing
+
+387 tests (unit, integration, TLS, app, stress) run under debug, release, ASan+UBSan, TSan, Valgrind and natively on Windows; line coverage is 93.2%. See [docs/TESTING.md](docs/TESTING.md) for how to run each check, the coverage report, fuzzing, and what is deliberately not covered.
+
 ## Project layout
 
 ```

@@ -131,5 +131,21 @@ TEST_F(Observability, AccessLogHasOneLinePerRequestWithoutTheQueryString) {
     EXPECT_EQ(line.find("SECRET123"), std::string::npos) << "query strings are never logged";
 }
 
+TEST(CacheMetrics, ExposeTheStatsFunctionAtScrapeTime) {
+    monitoring::Registry registry;
+    cache::CacheStats stats{
+        .hits = 7, .misses = 3, .evictions = 2, .expirations = 1, .entries = 4, .bytes = 1024};
+    monitoring::registerCacheMetrics(registry, "hs_file_cache", [&stats] { return stats; });
+    stats.hits = 8;  // read when scraped, not when registered
+    const std::string text = registry.render();
+    for (const char* want :
+         {"# TYPE hs_file_cache_hits_total counter\n", "hs_file_cache_hits_total 8\n",
+          "hs_file_cache_misses_total 3\n", "hs_file_cache_evictions_total 2\n",
+          "hs_file_cache_expirations_total 1\n", "# TYPE hs_file_cache_entries gauge\n",
+          "hs_file_cache_entries 4\n", "hs_file_cache_bytes 1024\n"}) {
+        EXPECT_NE(text.find(want), std::string::npos) << want << " missing from:\n" << text;
+    }
+}
+
 }  // namespace
 }  // namespace hs

@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -505,6 +506,31 @@ TEST(TcpServer, PausedConnectionDoesNotReadFurtherInput) {
     std::this_thread::sleep_for(100ms);
     EXPECT_EQ(seen.load(), 1U);
     EXPECT_EQ(server.stats().active, 1U);
+}
+
+// If the per-connection transform (TLS) can't be created, that connection is dropped and
+// its slot is given back: a leak here would lock the client (or everyone) out.
+TEST(TcpServer, AFailingTransformDropsThatConnectionAndReleasesItsSlot) {
+    TcpServerOptions options = localOptions();
+    options.maxConnections = 1;
+    options.maxConnectionsPerIp = 1;
+    std::atomic<int> calls{0};
+    options.transform = [&calls]() -> std::unique_ptr<StreamTransform> {
+        if (calls.fetch_add(1) == 0) throw std::runtime_error("no TLS context");
+        return nullptr;  // plain TCP from then on
+    };
+    TcpServer server(options, echoHandler());
+    server.start();
+    {
+        TestClient first(server.localEndpoint());
+        EXPECT_TRUE(first.waitForClose(2s));
+    }
+    EXPECT_TRUE(eventually([&] { return server.stats().active == 0; }));
+
+    TestClient second(server.localEndpoint());
+    second.sendAll("ok");
+    EXPECT_EQ(second.recvExactly(2), "ok");
+    EXPECT_EQ(server.stats().rejected, 0U);
 }
 
 }  // namespace

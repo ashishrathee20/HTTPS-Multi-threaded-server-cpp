@@ -27,6 +27,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libssl-dev
 
+      - name: Allow the sanitizer memory layout
+        # ubuntu-24.04 runners use 32 bits of mmap ASLR entropy, which collides with
+        # TSan/ASan shadow memory ("unexpected memory mapping"). 28 bits is the usual fix.
+        if: matrix.preset == 'tsan' || matrix.preset == 'asan-ubsan'
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
       - name: Select compiler
         run: |
           if [ "${{ matrix.compiler }}" = "clang" ]; then
@@ -60,7 +66,7 @@ jobs:
         run: cmake --build --preset mingw-cross
 
   fuzz:
-    name: Fuzz HTTP parser (60 s smoke run)
+    name: Fuzz HTTP parser and JSON (60 s smoke run each)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -72,10 +78,14 @@ jobs:
         run: |
           CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DHS_BUILD_FUZZERS=ON             -DHS_BUILD_TESTS=OFF -DHS_BUILD_EXAMPLES=OFF -DHS_BUILD_LEGACY=OFF -DHS_WARNINGS_AS_ERRORS=ON
           cmake --build build/fuzz
-      - name: Run
+      - name: Run the HTTP parser fuzzer
         run: |
-          mkdir -p corpus && cp fuzz/corpus/http_parser/* corpus/
-          ./build/fuzz/fuzz/http_parser_fuzzer -max_total_time=60 -timeout=10 corpus
+          mkdir -p corpus/http && cp fuzz/corpus/http_parser/* corpus/http/
+          ./build/fuzz/fuzz/http_parser_fuzzer -max_total_time=60 -timeout=10 corpus/http
+      - name: Run the JSON fuzzer
+        run: |
+          mkdir -p corpus/json && cp fuzz/corpus/json/* corpus/json/
+          ./build/fuzz/fuzz/json_fuzzer -max_total_time=60 -timeout=10 corpus/json
 
   windows:
     name: Windows / MSVC
@@ -94,6 +104,49 @@ jobs:
 
       - name: Test
         run: ctest --preset msvc
+
+  coverage:
+    name: Coverage (gcov, fails below 90% of lines)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libssl-dev
+      - name: Build and test
+        run: |
+          cmake --preset coverage
+          cmake --build --preset coverage
+          ctest --preset coverage
+      - name: Report
+        run: |
+          python3 scripts/coverage_report.py --min 90 --markdown coverage.md
+          cat coverage.md >> "$GITHUB_STEP_SUMMARY"
+
+  valgrind:
+    name: Valgrind memcheck (debug build, no suppressions)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libssl-dev valgrind
+      - name: Build
+        run: |
+          cmake --preset debug -DHS_WARNINGS_AS_ERRORS=ON
+          cmake --build --preset debug
+      - name: Run every suite under memcheck
+        # Exit 99 = a memory error or a definite/indirect leak; 1 = an ordinary test failure.
+        run: |
+          for exe in hs_unit_tests hs_integration_tests hs_tls_tests hs_fileshare_tests hs_stress_tests; do
+            echo "::group::$exe"
+            valgrind --tool=memcheck --error-exitcode=99 --leak-check=full \
+              --errors-for-leak-kinds=definite,indirect --show-leak-kinds=definite,indirect \
+              ./build/debug/tests/$exe
+            echo "::endgroup::"
+          done
 
   format:
     name: clang-format

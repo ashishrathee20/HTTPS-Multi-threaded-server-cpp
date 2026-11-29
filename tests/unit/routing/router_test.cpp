@@ -1,9 +1,13 @@
 #include "hs/routing/router.hpp"
 
 #include "hs/middleware/middleware.hpp"
+#include "hs/monitoring/logger.hpp"
+#include "hs/monitoring/metrics.hpp"
 
 #include <gtest/gtest.h>
 
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -404,6 +408,70 @@ TEST(RequestLogger, LogsA500WhenTheHandlerThrows) {
     EXPECT_THROW(r.handle(req, res), std::runtime_error);
     ASSERT_EQ(lines.size(), 1U);
     EXPECT_NE(lines[0].find("status=500"), std::string::npos);
+}
+
+TEST(Router, MalformedPercentEncodingIs400) {
+    Router r;
+    r.get("/files/:name", named("file"));
+    EXPECT_EQ(run(r, Method::Get, "/files/%zz").status, 400);
+    EXPECT_EQ(run(r, Method::Get, "/files/%4").status, 400);
+    EXPECT_EQ(run(r, Method::Get, "/files/ok%21").body, "file name=ok!");
+}
+
+TEST(Router, RejectsInvalidOrConflictingWildcardNames) {
+    Router r;
+    EXPECT_THROW(r.get("/a/*bad-name", named("x")), std::invalid_argument);
+    r.get("/s/*path", named("x"));
+    EXPECT_THROW(r.post("/s/*other", named("y")), std::invalid_argument);
+    EXPECT_NO_THROW(r.post("/s/*path", named("y")));
+}
+
+TEST(Cors, ExtendsAnExistingVaryHeaderExactlyOnce) {
+    Router r;
+    r.use(middleware::cors({.allowOrigins = {"https://app.example"}}));
+    r.get("/api", [](Request& req, Response& res) {
+        res.setHeader("Vary", req.headers.contains("x-already") ? "origin" : "Accept-Encoding");
+        res.setBody("api");
+    });
+    EXPECT_EQ(runWithOrigin(r, Method::Get, "https://app.example").headers().get("vary"),
+              "Accept-Encoding, Origin");
+
+    Request req = makeRequest(Method::Get, "/api");
+    req.headers.add("Origin", "https://app.example");
+    req.headers.add("X-Already", "1");
+    Response res;
+    r.handle(req, res);
+    EXPECT_EQ(res.headers().get("vary"), "origin") << "already varies by Origin: unchanged";
+}
+
+// A handler that throws must still be counted, logged, and leave nothing "in flight";
+// otherwise the gauge drifts upward forever and errors vanish from the access log.
+TEST(Observability, AThrowingHandlerIsCountedLoggedAndNotLeftInFlight) {
+    monitoring::Registry registry;
+    std::mutex mutex;
+    std::vector<std::string> lines;
+    {
+        auto logger = std::make_shared<monitoring::Logger>(
+            monitoring::Logger::Options{.sink = [&](std::string_view line) {
+                const std::scoped_lock lock(mutex);
+                lines.emplace_back(line);
+            }});
+        Router r;
+        r.use(middleware::accessLog(logger));
+        r.use(middleware::httpMetrics(registry));
+        r.post("/boom", [](Request&, Response&) { throw std::runtime_error("x"); });
+        Request req = makeRequest(Method::Post, "/boom");
+        Response res;
+        EXPECT_THROW(r.handle(req, res), std::runtime_error);
+    }  // the router and logger are gone: every queued line has been written
+
+    const std::string text = registry.render();
+    EXPECT_NE(text.find("hs_http_requests_total{method=\"POST\",code=\"500\"} 1\n"),
+              std::string::npos)
+        << text;
+    EXPECT_NE(text.find("hs_http_requests_in_flight 0\n"), std::string::npos) << text;
+    ASSERT_EQ(lines.size(), 1U);
+    EXPECT_NE(lines[0].find("method=POST path=/boom status=500"), std::string::npos) << lines[0];
 }
 
 }  // namespace
