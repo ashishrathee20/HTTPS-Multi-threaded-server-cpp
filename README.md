@@ -109,6 +109,10 @@ scripts/gen-dev-cert.sh      # writes ./cert.pem and ./key.pem
 
 ---
 
+## Performance
+
+Measured on a Ryzen 7 5800H under WSL2, server on 4 cores (8 threads), `wrk` over loopback: **535k requests/s** for small responses (nginx 1.28 on the same setup: 518k). At 1024 connections it serves 494k req/s with a p99 of 5.1 ms, where a thread-per-connection design manages 269k req/s with a p99 of 349 ms. Small static files are 2× behind nginx, for measured reasons. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for every number, the method and how to reproduce it.
+
 ## Testing
 
 387 tests (unit, integration, TLS, app, stress) run under debug, release, ASan+UBSan, TSan, Valgrind and natively on Windows; line coverage is 93.2%. See [docs/TESTING.md](docs/TESTING.md) for how to run each check, the coverage report, fuzzing, and what is deliberately not covered.

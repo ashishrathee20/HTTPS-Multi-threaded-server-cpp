@@ -48,7 +48,8 @@ struct StaticFilesOptions {
     std::string cacheControl = "no-cache";  // "revalidate every time" (cheap with ETags)
     /// Optional in-memory cache for small files; off (null) by default. Every hit is
     /// checked against the file's current size and modification time, so an edited
-    /// file is never served stale. Whether it pays off is measured in Phase 13.
+    /// file is never served stale. Measured: +18-20% for small files, little for large
+    /// ones, because path checks and revalidation still run (docs/BENCHMARKS.md).
     std::shared_ptr<FileCache> cache{};
     std::size_t maxCachedFileBytes = std::size_t{64} * 1024;
 };

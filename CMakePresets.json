@@ -53,6 +53,17 @@
       }
     },
     {
+      "name": "bench",
+      "displayName": "Release + benchmarks (Google Benchmark, load-test servers)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "HS_BUILD_BENCHMARKS": "ON",
+        "HS_BUILD_TESTS": "OFF",
+        "HS_BUILD_LEGACY": "OFF"
+      }
+    },
+    {
       "name": "msvc",
       "displayName": "Windows / Visual Studio 2022",
       "generator": "Visual Studio 17 2022",
@@ -73,6 +84,7 @@
     { "name": "release", "configurePreset": "release" },
     { "name": "asan-ubsan", "configurePreset": "asan-ubsan" },
     { "name": "coverage", "configurePreset": "coverage" },
+    { "name": "bench", "configurePreset": "bench" },
     { "name": "tsan", "configurePreset": "tsan" },
     { "name": "msvc", "configurePreset": "msvc", "configuration": "Debug" },
     { "name": "mingw-cross", "configurePreset": "mingw-cross" }

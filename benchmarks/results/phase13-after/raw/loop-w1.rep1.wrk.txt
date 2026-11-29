@@ -1,0 +1,13 @@
+Running 10s test @ http://127.0.0.1:18301/plaintext
+  8 threads and 256 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     6.94ms    1.09ms  19.70ms   89.61%
+    Req/Sec     4.63k     0.88k   27.53k    96.62%
+  Latency Distribution
+     50%    6.81ms
+     75%    7.16ms
+     90%    7.76ms
+     99%   11.61ms
+  368933 requests in 10.03s, 40.46MB read
+Requests/sec:  36787.27
+Transfer/sec:      4.03MB

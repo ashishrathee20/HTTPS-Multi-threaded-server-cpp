@@ -6,8 +6,11 @@
 #include <any>
 #include <array>
 #include <charconv>
+#include <chrono>
+#include <cstdint>
 #include <exception>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -39,10 +42,26 @@ bool isImplemented(Method m) {
     return false;
 }
 
+// The Date header has one-second resolution, so each thread formats it once per
+// second instead of once per response (snprintf was ~20% of a small request).
+const std::string& currentHttpDate() {
+    thread_local std::int64_t cachedSecond = -1;
+    thread_local std::string cached;
+    const auto now = std::chrono::system_clock::now();
+    const std::int64_t second =
+        std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+    if (second != cachedSecond) {
+        cached = httpDate(now);
+        cachedSecond = second;
+    }
+    return cached;
+}
+
 std::string serializeFor(const Response& res, bool head, bool keepAlive, bool http10) {
-    const std::string date = httpDate(std::chrono::system_clock::now());
-    return serialize(
-        res, {.headRequest = head, .keepAlive = keepAlive, .http10Client = http10, .date = date});
+    return serialize(res, {.headRequest = head,
+                           .keepAlive = keepAlive,
+                           .http10Client = http10,
+                           .date = currentHttpDate()});
 }
 
 // How far ahead of the client a streamed body may run, and the read size per step.
@@ -70,7 +89,10 @@ struct HttpServer::ConnState {
         std::optional<std::uint64_t> remaining;  // known length still to send
         bool chunked = false;
         bool close = false;
-        std::vector<char> buffer;
+        // Deliberately uninitialized (std::vector would zero-fill it): read() overwrites
+        // exactly the bytes it returns, and only those are sent.
+        std::unique_ptr<char[]> buffer;  // NOLINT(*-avoid-c-arrays): see above
+        std::size_t bufferSize = 0;
     };
     std::optional<Stream> stream;
 };
@@ -295,7 +317,12 @@ void HttpServer::deliver(const net::ConnectionPtr& conn, ConnState& st, Prepared
     stream.source = std::move(p.source);
     stream.chunked = p.chunked;
     stream.close = p.close;
-    stream.buffer.resize(kStreamChunk);
+    // One step's worth, but never more than the body: a 1 KiB file shouldn't cost a
+    // 64 KiB allocation, and zero-filling it was most of a small file's CPU time.
+    stream.bufferSize = static_cast<std::size_t>(
+        std::min<std::uint64_t>(kStreamChunk, stream.remaining.value_or(kStreamChunk)));
+    stream.buffer =
+        std::make_unique_for_overwrite<char[]>(stream.bufferSize);  // NOLINT(*-avoid-c-arrays)
     st.stream = std::move(stream);
     st.inFlight = true;
     conn->pauseReading();
@@ -307,14 +334,14 @@ void HttpServer::deliver(const net::ConnectionPtr& conn, ConnState& st, Prepared
 void HttpServer::pump(const net::ConnectionPtr& conn, ConnState& st) {
     while (st.stream && !conn->isClosed() && conn->bufferedOutput() < kStreamWindow) {
         ConnState::Stream& s = *st.stream;
-        std::size_t want = s.buffer.size();
+        std::size_t want = s.bufferSize;
         if (s.remaining)
             want = static_cast<std::size_t>(std::min<std::uint64_t>(want, *s.remaining));
 
         std::size_t n = 0;
         if (want > 0) {
             try {
-                n = s.source->read({s.buffer.data(), want});
+                n = s.source->read({s.buffer.get(), want});
             } catch (const std::exception& e) {
                 std::cerr << "[http] body source failed: " << e.what() << '\n';
                 n = 0;
@@ -344,7 +371,7 @@ void HttpServer::pump(const net::ConnectionPtr& conn, ConnState& st) {
         }
 
         if (s.remaining) *s.remaining -= n;
-        const std::string_view data(s.buffer.data(), n);
+        const std::string_view data(s.buffer.get(), n);
         if (s.chunked) {
             std::string framed;
             framed.reserve(n + 16);

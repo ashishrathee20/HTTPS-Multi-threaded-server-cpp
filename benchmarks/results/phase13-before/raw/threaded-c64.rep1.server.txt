@@ -1,0 +1,2 @@
+hs_threaded_server on 127.0.0.1:18337 maxThreads=100000
+requests 3801550, rejected 0

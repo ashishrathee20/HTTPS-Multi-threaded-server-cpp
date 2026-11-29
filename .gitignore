@@ -55,3 +55,8 @@ desktop.ini
 users.txt
 users.txt.tmp
 user_data/
+
+# Benchmark runs: keep raw wrk output, env and summaries; not the generated files
+benchmarks/results/*/www/
+benchmarks/results/*/nginx/
+benchmarks/results/*/build.log

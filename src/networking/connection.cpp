@@ -3,7 +3,9 @@
 #include <array>
 #include <exception>
 #include <iostream>
+#include <span>
 #include <utility>
+#include <vector>
 
 namespace hs::net {
 
@@ -12,6 +14,16 @@ namespace {
 // Bounded reads per readiness event, so one fast sender can't starve the other
 // connections on the same loop. Level-triggered polling reports the rest next time.
 constexpr int kMaxReadsPerEvent = 4;
+
+// One read buffer per I/O thread, reused for every read. Growing input_ before each
+// read instead zero-filled readChunkSize bytes every time, which cost more than the
+// read itself. A connection is only ever read on its own loop thread, so the buffer
+// is never shared, and its contents never outlive the call that filled them.
+std::span<char> readScratch(std::size_t size) {
+    thread_local std::vector<char> scratch;
+    if (scratch.size() < size) scratch.resize(size);
+    return {scratch.data(), size};
+}
 
 void logHandlerError(const char* callback, const std::exception* e) {
     std::cerr << "[connection] " << callback << " threw"
@@ -194,12 +206,11 @@ void Connection::handleRead() {
 // Plain TCP: socket bytes go straight into input_. Returns false if it closed us.
 bool Connection::readPlain(bool& received, bool& peerClosed) {
     for (int i = 0; i < kMaxReadsPerEvent; ++i) {
-        const std::size_t before = input_.size();
-        input_.resize(before + limits_.readChunkSize);
-        const IoResult r = socket_.read({input_.data() + before, limits_.readChunkSize});
-        input_.resize(before + (r.status == IoStatus::Ok ? r.bytes : 0));
+        const std::span<char> buf = readScratch(limits_.readChunkSize);
+        const IoResult r = socket_.read(buf);
 
         if (r.status == IoStatus::Ok) {
+            input_.append(buf.data(), r.bytes);
             received = true;
             if (r.bytes < limits_.readChunkSize) break;  // socket drained
             continue;

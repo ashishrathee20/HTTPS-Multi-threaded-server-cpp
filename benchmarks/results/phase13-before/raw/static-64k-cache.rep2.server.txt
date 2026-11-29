@@ -1,0 +1,2 @@
+hs_bench_server on 127.0.0.1:18365 io=8 workers=0 cache
+requests 679792, busy 0, errors 0

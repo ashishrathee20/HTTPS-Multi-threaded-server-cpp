@@ -208,13 +208,21 @@ Verified: 387 tests (13 new) across the Linux matrix and natively on Windows; cl
 - ☑ CI also gets a Valgrind job over every suite.
 - ☑ Valgrind Memcheck (3.26, no suppressions): all 387 tests, 0 errors, 0 bytes definitely or indirectly lost, including the OpenSSL suites. Added as a CI job.
 
-## Phase 13: Benchmarks ☐
+## Phase 13: Benchmarks ☑ (measured on WSL2; see [BENCHMARKS.md](BENCHMARKS.md))
 
-- ☐ `benchmarks/` with Google Benchmark micro-benchmarks (parser, router, cache)
-- ☐ `scripts/bench.sh` running `wrk` / `hey`, which records the environment (CPU, kernel, compiler, flags) and raw output
-- ☐ Blocking thread-per-connection server model (bounded), built only as the comparison baseline
-- ☐ Event-loop vs thread-pool comparison at 1, 2, 4 and 8 workers; nginx baseline using the same file set
-- ☐ [BENCHMARKS.md](BENCHMARKS.md) with measured numbers only, plus the commands to reproduce them
+- ☑ `benchmarks/`: Google Benchmark micro-benchmarks for the parser, router, serializer, cache and metrics, plus a calibration benchmark that shows how to read the multi-threaded rows.
+- ☑ `scripts/bench.sh` runs `wrk`. It pins the server and client to disjoint physical cores, warms up, repeats each case 3 times, and records the environment and every raw output.
+- ☑ Thread-per-connection baseline (`benchmarks/threaded_server.cpp`), comparison only: same parser, router and handlers, different I/O model. At 1024 connections it reaches 269k req/s with a p99 of 349 ms, against 494k req/s and 5.1 ms for the event loop.
+- ☑ Event loop vs worker pool at 1, 2, 4 and 8 threads, with nginx 1.28 as the reference on the same files and CPUs. The event loop reaches **535k req/s** at 8 threads, against nginx's 518k.
+- ☑ Profiled with callgrind and fixed three hot spots: a zero-filled 64 KiB buffer per file response, zero-filling on every socket read, and `Date` formatted per response.
+  - Instructions per request: 3.2–3.7× fewer.
+  - Throughput, measured before and after on the same machine: +23% to +52% for dynamic responses.
+  - Static files: no change, as predicted, because their cost is filesystem system calls.
+- ☑ File cache decision: **stays off by default**. It gains 18–20% for small files, because path validation and staleness checks still run every request.
+- ☐ Follow-ups (measured, not done):
+  - `sendfile` / `TransmitFile` for large files (1 MiB: 10.2k vs nginx 15.9k req/s)
+  - one `stat` per static request instead of four
+  - per-thread counter cells: metrics cost 11% at 535k req/s, counters slow ~100× under 8-thread contention
 
 ## Phase 14: Packaging ☐
 

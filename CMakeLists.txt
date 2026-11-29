@@ -20,6 +20,7 @@ option(HS_BUILD_LEGACY         "Build the original Windows server (legacy/)" ON)
 option(HS_BUILD_FUZZERS        "Build libFuzzer targets (Clang only)"        OFF)
 option(HS_BUILD_EXAMPLES       "Build the example programs"                  ON)
 option(HS_ENABLE_TLS           "Build HTTPS support (needs OpenSSL 3)"       ON)
+option(HS_BUILD_BENCHMARKS     "Build benchmarks (use the bench preset)"     OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
@@ -88,4 +89,8 @@ endif()
 
 if(HS_BUILD_FUZZERS)
     add_subdirectory(fuzz)
+endif()
+
+if(HS_BUILD_BENCHMARKS)
+    add_subdirectory(benchmarks)
 endif()
