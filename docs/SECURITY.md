@@ -74,3 +74,9 @@ These are the controls the redesign will provide. Each one gets a test under `te
 - `*.pem`, `*.key`, `users.txt` and `user_data/` are git-ignored. `scripts/gen-dev-cert.sh` will create a self-signed dev certificate locally.
 - Tests generate throwaway certificates at runtime and never commit them.
 - Certificate validation is never disabled in client-side tests. They trust the generated test CA explicitly.
+
+## Static files (new engine, Phase 7)
+
+Untrusted paths reach the filesystem only through `security::PathGuard`, which has three independent layers: syntax rules, a component-by-component walk that refuses symlinks unless they're enabled, and a canonical containment check that re-applies the syntax rules to the real names. Each layer alone stops the traversal corpus in `tests/unit/security/path_guard_test.cpp` and the raw request targets in `tests/integration/http/static_files_test.cpp`. Refused and missing paths both return the same 404, so probing reveals nothing. Dotfiles are hidden by default.
+
+Known limitation: checking a path and then opening it is not atomic. Someone who can write inside the served tree could swap a directory for a symlink between the two. Only serve trees that untrusted users can't modify.

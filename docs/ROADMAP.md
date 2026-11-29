@@ -100,14 +100,18 @@ Verified: 218 tests (43 new) across the same Linux matrix and natively on Window
 - ☐ **Moved:** porting the login / file-browser / holiday app to `examples/fileshare_app` (fixing S5, S6, S9, S10, S14) now follows Phase 8. It is a login system, and the new engine has no TLS until then; porting it earlier would mean passwords and session cookies over plain HTTP.
 - ☐ Retire `legacy_server` only after the example app reaches feature parity (requires owner approval)
 
-## Phase 7: Static files ☐
+## Phase 7: Static files ☑ (Linux + Windows)
 
-- ☐ `PathGuard` (canonical prefix check, NUL/dotfile rejection, symlink policy)
-- ☐ Streaming in fixed chunks; `sendfile` (Linux, plaintext), `TransmitFile` (Windows, plaintext)
-- ☐ Range / 206 / 416, multi-range → 200 full body (documented)
-- ☐ ETag (size + mtime), Last-Modified, `If-None-Match` / `If-Modified-Since` → 304, Cache-Control
-- ☐ Optional directory listing (HTML-escaped)
-- ☐ Security tests: traversal corpus (encoded, double-encoded, backslash, UNC, symlink escape)
+Verified: 275 tests (57 new) across the Linux matrix and natively on Windows; clang-tidy 0 findings. Exercised with curl through `http_hello <port> 0 <dir>`, including `curl -C -` resuming a download via Range.
+
+- ☑ Streamed responses: `BodySource` (known length → Content-Length; unknown → chunked on HTTP/1.1, close-delimited on HTTP/1.0). The server stays at most 256 KiB ahead of the client, refilled through a new `Connection` `onOutputDrained` notification, so a 64 MiB body to a stalled client costs a window, not 64 MiB (tested). A source that throws or ends early cuts the connection, the only honest signal once the status line is out. Pipelined requests wait behind a stream.
+- ☑ `security::PathGuard`, three independent layers: syntax (dot segments, empty segments, NUL/control characters, `\`, `:`, Windows-invalid characters, trailing dot/space, device names like `CON`/`nul.txt`, dotfiles), filesystem walk (symlinks refused unless enabled), and canonical containment (component-wise, so `/srv/www-evil` is not inside `/srv/www`) with the syntax rules re-applied to the *real* names (catches Windows 8.3 short names and symlinks to dotfiles). UTF-8 paths converted explicitly, not through the Windows ANSI code page.
+- ☑ `filesystem::staticFiles`: MIME types, strong ETag (mtime+size) and Last-Modified, If-None-Match / If-Modified-Since → 304 (INM precedence, future dates ignored), single Range → 206, 416 with `Content-Range: bytes */size`, If-Range (strong match), Accept-Ranges, Cache-Control, index file, 301 to add a directory's trailing slash, optional HTML-escaped directory listing that only shows fetchable entries. Refused and missing paths are the same 404.
+- ☑ Tests: a 27-entry traversal corpus at the guard, 17 raw request targets over the wire (encoded, double-encoded, backslash, NUL, ADS, drive letters) asserting the secret outside the root never appears; symlink escape tests (skipped where the OS forbids creating symlinks); conditional/range logic; a 20 MiB file streamed intact; streaming tests in inline and worker modes.
+- ☑ Mutation-checked: dotfiles allowed, symlinks followed by default, backslash allowed, device names allowed, If-Modified-Since overriding If-None-Match, If-Range ignored, unescaped listing, unclipped ranges, and streaming without a window are each caught. Removing any *one* traversal layer is survived because the other two still stop every attack in the corpus; removing the backups too is caught. That redundancy is intended.
+- ☐ **Moved to Phase 13:** `sendfile` / `TransmitFile`. They are speed optimizations (no optimizations before benchmarks), can't be used once TLS is on, and `TransmitFile` needs overlapped I/O, which fits the IOCP backend rather than WSAPoll.
+- Not supported (documented): multiple byte ranges (answered with the full body, which RFC 9110 allows); obsolete RFC 850 / asctime dates in conditional headers (ignored, so the client gets a full response).
+- Limitation (documented in `path_guard.hpp`): check-then-open isn't atomic; don't serve a tree that untrusted users can write to.
 
 ## Phase 8: TLS ☐
 

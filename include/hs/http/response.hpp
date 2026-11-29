@@ -4,11 +4,42 @@
 #include "hs/http/status.hpp"
 
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace hs::http {
+
+// A response body produced incrementally (a file, a generator) instead of held in
+// memory. The server pulls from it on the connection's event-loop thread, only as fast
+// as the client receives, so a large body never sits in memory all at once.
+class BodySource {
+public:
+    BodySource() = default;
+    virtual ~BodySource() = default;
+
+    /// Total length if known: sent as Content-Length. nullopt: the body is sent with
+    /// chunked encoding (HTTP/1.1) or delimited by closing the connection (HTTP/1.0).
+    [[nodiscard]] virtual std::optional<std::uint64_t> size() const = 0;
+
+    /// Copies up to out.size() bytes into `out`; returns 0 at the end. May throw, in
+    /// which case the connection is closed (the client sees a truncated response,
+    /// which is the honest signal: the status line has already been sent).
+    virtual std::size_t read(std::span<char> out) = 0;
+
+protected:
+    BodySource(const BodySource&) = default;
+    BodySource& operator=(const BodySource&) = default;
+    BodySource(BodySource&&) = default;
+    BodySource& operator=(BodySource&&) = default;
+};
+
+enum class BodyFraming { Length, Chunked, UntilClose };
 
 // A response under construction by a handler.
 //
@@ -26,11 +57,20 @@ public:
     void setStatus(StatusCode status) noexcept { status_ = status; }
 
     [[nodiscard]] const std::string& body() const noexcept { return body_; }
-    void setBody(std::string body) { body_ = std::move(body); }
+    void setBody(std::string body) {
+        body_ = std::move(body);
+        source_.reset();
+    }
+    /// Streams the body from `source` instead (replaces any string body).
+    void setBodySource(std::shared_ptr<BodySource> source) {
+        body_.clear();
+        source_ = std::move(source);
+    }
+    [[nodiscard]] const std::shared_ptr<BodySource>& bodySource() const noexcept { return source_; }
     /// Sets the body and "Content-Type: application/json" (e.g. from utils::JsonWriter).
     void setJson(std::string json) {
         headers_.set("Content-Type", "application/json");
-        body_ = std::move(json);
+        setBody(std::move(json));
     }
 
     /// Throws std::invalid_argument for an invalid name or value, or a framing header.
@@ -46,6 +86,7 @@ public:
 private:
     StatusCode status_ = StatusCode::Ok;
     std::string body_;
+    std::shared_ptr<BodySource> source_;
     Headers headers_;
     bool close_ = false;
 };
@@ -57,7 +98,11 @@ struct SerializeOptions {
     std::string_view date{};    // IMF-fixdate; empty -> no Date header
 };
 
-/// The complete wire form: status line, headers, blank line, body.
+/// How the body will be delimited on the wire.
+[[nodiscard]] BodyFraming framingFor(const Response& response, bool http10Client);
+
+/// The wire form: status line, headers, blank line, and the body when it is a string.
+/// A BodySource body is not included; the caller streams it after these bytes.
 [[nodiscard]] std::string serialize(const Response& response, const SerializeOptions& options);
 
 /// "Sun, 06 Nov 1994 08:49:37 GMT" (RFC 9110 §5.6.7). Locale-independent.

@@ -2,12 +2,17 @@
 
 #include "hs/utils/strings.hpp"
 
+#include <algorithm>
 #include <any>
+#include <array>
+#include <charconv>
 #include <exception>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace hs::http {
 
@@ -36,11 +41,13 @@ bool isImplemented(Method m) {
 
 std::string serializeFor(const Response& res, bool head, bool keepAlive, bool http10) {
     const std::string date = httpDate(std::chrono::system_clock::now());
-    return serialize(res, {.headRequest = head,
-                           .keepAlive = keepAlive,
-                           .http10Client = http10 && keepAlive,
-                           .date = date});
+    return serialize(
+        res, {.headRequest = head, .keepAlive = keepAlive, .http10Client = http10, .date = date});
 }
+
+// How far ahead of the client a streamed body may run, and the read size per step.
+constexpr std::size_t kStreamWindow = std::size_t{256} * 1024;
+constexpr std::size_t kStreamChunk = std::size_t{64} * 1024;
 
 }  // namespace
 
@@ -56,6 +63,16 @@ struct HttpServer::ConnState {
     bool continueSent = false;  // 100-continue handled for the current request
     Phase phase = Phase::None;
     net::EventLoop::TimerId timer = 0;
+
+    // A response body being streamed; while set, inFlight is true and reading is paused.
+    struct Stream {
+        std::shared_ptr<BodySource> source;
+        std::optional<std::uint64_t> remaining;  // known length still to send
+        bool chunked = false;
+        bool close = false;
+        std::vector<char> buffer;
+    };
+    std::optional<Stream> stream;
 };
 
 HttpServer::HttpServer(HttpServerOptions options, Handler handler)
@@ -102,7 +119,8 @@ HttpServer::Stats HttpServer::stats() const {
             .parseErrors = parseErrors_.load(),
             .timeouts = timeouts_.load(),
             .rejectedBusy = rejectedBusy_.load(),
-            .handlerErrors = handlerErrors_.load()};
+            .handlerErrors = handlerErrors_.load(),
+            .streamErrors = streamErrors_.load()};
 }
 
 HttpServer::ConnState& HttpServer::state(const net::ConnectionPtr& conn) {
@@ -118,6 +136,12 @@ net::ConnectionHandler HttpServer::makeConnectionHandler() {
     h.onClose = [](const net::ConnectionPtr& conn) {
         if (auto* st = std::any_cast<std::shared_ptr<ConnState>>(&conn->context())) {
             cancelTimer(conn, **st);
+            (*st)->stream.reset();  // release the body source (e.g. close the file) now
+        }
+    };
+    h.onOutputDrained = [this](const net::ConnectionPtr& conn) {
+        if (auto* st = std::any_cast<std::shared_ptr<ConnState>>(&conn->context())) {
+            if ((*st)->stream) pump(conn, **st);
         }
     };
     return h;
@@ -186,14 +210,13 @@ void HttpServer::dispatch(const net::ConnectionPtr& conn, ConnState& st, Request
     if (request.methodId == Method::Options && request.target == "*") {
         Response res(StatusCode::NoContent);
         res.setHeader("Allow", kAllowedMethods);
-        deliver(conn, st, serializeFor(res, head, keepAlive, http10), !keepAlive);
+        deliver(conn, st, prepare(res, head, keepAlive, http10));
         return;
     }
 
     if (!pool_) {
         const Response res = runHandler(request);
-        deliver(conn, st, serializeFor(res, head, keepAlive, http10),
-                !keepAlive || res.closeRequested());
+        deliver(conn, st, prepare(res, head, keepAlive, http10));
         return;
     }
 
@@ -204,18 +227,19 @@ void HttpServer::dispatch(const net::ConnectionPtr& conn, ConnState& st, Request
     const std::weak_ptr<net::Connection> weak = conn;
     auto task = [this, weak, request = std::move(request), head, keepAlive, http10]() mutable {
         const Response res = runHandler(request);
-        const bool close = !keepAlive || res.closeRequested();
-        auto bytes =
-            std::make_shared<const std::string>(serializeFor(res, head, keepAlive, http10));
+        // Serialize on the worker; only the socket writes happen on the loop.
+        auto prepared = std::make_shared<Prepared>(prepare(res, head, keepAlive, http10));
         const net::ConnectionPtr c = weak.lock();
         if (!c) return;  // the client went away; nothing to deliver
-        c->loop().post([weak, bytes, close] {
+        c->loop().post([this, weak, prepared] {
             const net::ConnectionPtr c2 = weak.lock();
             if (!c2 || c2->isClosed()) return;
-            ConnState& s = state(c2);
-            s.inFlight = false;
-            deliver(c2, s, *bytes, close);
-            if (!close) c2->resumeReading();  // re-offers any pipelined input
+            ConnState& s2 = state(c2);
+            s2.inFlight = false;
+            const bool close = prepared->close;
+            const bool streaming = prepared->source != nullptr;
+            deliver(c2, s2, std::move(*prepared));
+            if (!close && !streaming) c2->resumeReading();  // re-offers any pipelined input
         });
     };
     if (pool_->trySubmit(std::move(task)) != concurrency::SubmitStatus::Accepted) {
@@ -241,14 +265,104 @@ Response HttpServer::runHandler(Request& request) {
                     "text/plain; charset=utf-8");
 }
 
-void HttpServer::deliver(const net::ConnectionPtr& conn, ConnState& st, const std::string& bytes,
-                         bool close) {
-    conn->send(bytes);
-    if (close) {
-        st.closing = true;
-        cancelTimer(conn, st);
-        conn->closeAfterFlush();  // lingering close: the response survives unread input
+HttpServer::Prepared HttpServer::prepare(const Response& res, bool head, bool keepAlive,
+                                         bool http10) {
+    Prepared p;
+    const BodyFraming framing = framingFor(res, http10);
+    const bool bodyAllowed = statusAllowsBody(res.status());
+    p.close =
+        !keepAlive || res.closeRequested() || (bodyAllowed && framing == BodyFraming::UntilClose);
+    p.bytes = serializeFor(res, head, keepAlive, http10);
+    if (!head && bodyAllowed && res.bodySource()) {
+        p.source = res.bodySource();
+        p.chunked = framing == BodyFraming::Chunked;
     }
+    return p;
+}
+
+void HttpServer::deliver(const net::ConnectionPtr& conn, ConnState& st, Prepared p) {
+    conn->send(p.bytes);
+    if (!p.source) {
+        if (p.close) finish(conn, st, true);
+        return;
+    }
+    // Stream the body: requests behind this one wait until it's done (in order).
+    ConnState::Stream stream;
+    stream.remaining = p.source->size();
+    stream.source = std::move(p.source);
+    stream.chunked = p.chunked;
+    stream.close = p.close;
+    stream.buffer.resize(kStreamChunk);
+    st.stream = std::move(stream);
+    st.inFlight = true;
+    conn->pauseReading();
+    pump(conn, st);
+}
+
+// Sends the next part of a streamed body, keeping at most kStreamWindow bytes
+// queued ahead of the client. Called again by onOutputDrained when that drains.
+void HttpServer::pump(const net::ConnectionPtr& conn, ConnState& st) {
+    while (st.stream && !conn->isClosed() && conn->bufferedOutput() < kStreamWindow) {
+        ConnState::Stream& s = *st.stream;
+        std::size_t want = s.buffer.size();
+        if (s.remaining)
+            want = static_cast<std::size_t>(std::min<std::uint64_t>(want, *s.remaining));
+
+        std::size_t n = 0;
+        if (want > 0) {
+            try {
+                n = s.source->read({s.buffer.data(), want});
+            } catch (const std::exception& e) {
+                std::cerr << "[http] body source failed: " << e.what() << '\n';
+                n = 0;
+                s.remaining = s.remaining.value_or(0) + 1;  // force the "ended early" path
+            }
+            n = std::min(n, want);  // a misbehaving source can't overrun the buffer or length
+        }
+
+        if (n == 0) {
+            if (s.remaining && *s.remaining > 0) {
+                // The status line promised more bytes than we can send: the only honest
+                // option is to cut the connection so the client sees the truncation.
+                ++streamErrors_;
+                st.stream.reset();
+                st.closing = true;
+                cancelTimer(conn, st);
+                conn->close();
+                return;
+            }
+            if (s.chunked) conn->send("0\r\n\r\n");  // last-chunk, no trailers
+            const bool close = s.close;
+            st.stream.reset();
+            st.inFlight = false;
+            finish(conn, st, close);
+            if (!close) conn->resumeReading();  // continue with pipelined requests
+            return;
+        }
+
+        if (s.remaining) *s.remaining -= n;
+        const std::string_view data(s.buffer.data(), n);
+        if (s.chunked) {
+            std::string framed;
+            framed.reserve(n + 16);
+            std::array<char, 16> hex{};
+            const auto [end, ec] = std::to_chars(hex.data(), hex.data() + hex.size(), n, 16);
+            framed.append(hex.data(), end);
+            framed += "\r\n";
+            framed.append(data);
+            framed += "\r\n";
+            conn->send(framed);
+        } else {
+            conn->send(data);
+        }
+    }
+}
+
+void HttpServer::finish(const net::ConnectionPtr& conn, ConnState& st, bool close) {
+    if (!close) return;
+    st.closing = true;
+    cancelTimer(conn, st);
+    conn->closeAfterFlush();  // lingering close: the response survives unread input
 }
 
 void HttpServer::reject(const net::ConnectionPtr& conn, ConnState& st, StatusCode status,
@@ -257,7 +371,7 @@ void HttpServer::reject(const net::ConnectionPtr& conn, ConnState& st, StatusCod
     if (status == StatusCode::ServiceUnavailable) {
         res.setHeader("Retry-After", std::to_string(options_.retryAfter.count()));
     }
-    deliver(conn, st, serializeFor(res, head, /*keepAlive=*/false, /*http10=*/false), true);
+    deliver(conn, st, prepare(res, head, /*keepAlive=*/false, /*http10=*/false));
 }
 
 void HttpServer::updateTimer(const net::ConnectionPtr& conn, ConnState& st,

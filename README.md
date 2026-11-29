@@ -51,10 +51,11 @@ kill -INT %1                                   # graceful shutdown
 **Try the HTTP server:**
 
 ```bash
-./build/debug/examples/http_hello 8080 &       # port, worker threads (default 0: handlers on I/O threads)
+./build/debug/examples/http_hello 8080 0 ./public &   # port, worker threads, optional static directory
 curl -i 'http://127.0.0.1:8080/hello?name=you'
 curl -i http://127.0.0.1:8080/api/users/42      # route parameter, JSON
 curl -i -X DELETE http://127.0.0.1:8080/hello   # 405 with Allow
+curl -i http://127.0.0.1:8080/static/           # files from ./public (ETag, Range, 304)
 curl -i --data-binary 'some bytes' http://127.0.0.1:8080/echo
 kill -INT %1
 ```
@@ -87,7 +88,8 @@ scripts/gen-dev-cert.sh      # writes ./cert.pem and ./key.pem
 ## Project layout
 
 ```
-include/hs/     public headers, one folder per module (utils, networking, concurrency, http, routing, middleware)
+include/hs/     public headers, one folder per module (utils, networking, concurrency, http, routing,
+                middleware, security, filesystem)
 src/            implementation, mirroring include/hs/; platform code in src/<module>/platform/
 tests/          unit/ (no network), integration/ (loopback TCP), stress/ (run these under TSan), support/
 examples/       runnable programs (echo_server, http_hello)

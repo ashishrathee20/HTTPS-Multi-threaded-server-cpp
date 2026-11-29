@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdint>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -145,7 +146,7 @@ routing::Middleware requestLogger(LogSink sink) {
     }
     return [sink = std::move(sink)](Request& req, Response& res, const routing::Next& next) {
         const auto start = std::chrono::steady_clock::now();
-        const auto log = [&](int status, std::size_t bytes) {
+        const auto log = [&](int status, std::uint64_t bytes) {
             const std::chrono::duration<double, std::milli> ms =
                 std::chrono::steady_clock::now() - start;
             std::string path;
@@ -167,7 +168,9 @@ routing::Middleware requestLogger(LogSink sink) {
             log(500, 0);  // what the server will send
             throw;
         }
-        log(http::toInt(res.status()), res.body().size());
+        const auto& source = res.bodySource();
+        log(http::toInt(res.status()),
+            source ? source->size().value_or(0) : std::uint64_t{res.body().size()});
     };
 }
 

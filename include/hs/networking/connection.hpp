@@ -41,6 +41,10 @@ struct ConnectionHandler {
     std::function<void(const ConnectionPtr&, std::string& input)> onData;
     /// Exactly once, when the connection closes for any reason.
     std::function<void(const ConnectionPtr&)> onClose;
+    /// After pending output has been completely written to the socket. Posted, so it
+    /// never runs inside another callback. Lets a protocol layer stream a large body
+    /// a window at a time instead of buffering all of it.
+    std::function<void(const ConnectionPtr&)> onOutputDrained;
 };
 
 struct ConnectionLimits {
@@ -125,6 +129,7 @@ private:
     void handleRead();
     bool deliverInput();
     void scheduleRedelivery();
+    void scheduleDrainNotification();
     void discardInput();
     void flush();
     void updateInterest();
@@ -148,6 +153,7 @@ private:
     bool readingPaused_ = false;  // backpressure: too much unsent output
     bool appPaused_ = false;      // pauseReading()
     bool redeliveryPending_ = false;
+    bool drainNotifyPending_ = false;
     std::atomic<bool> closed_{false};  // mirrors state_ == Closed for other threads
 
     EventLoop::WatchId watchId_ = 0;

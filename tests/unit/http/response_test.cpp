@@ -5,6 +5,10 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 
@@ -119,6 +123,49 @@ TEST(Response, FramingHeadersBelongToTheServer) {
     EXPECT_THROW(r.setHeader("Content-Length", "5"), std::invalid_argument);
     EXPECT_THROW(r.setHeader("transfer-encoding", "chunked"), std::invalid_argument);
     EXPECT_THROW(r.addHeader("Connection", "close"), std::invalid_argument);
+}
+
+// ---- streamed bodies -----------------------------------------------------------------
+
+class FixedSource : public BodySource {
+public:
+    explicit FixedSource(std::optional<std::uint64_t> size) : size_(size) {}
+    [[nodiscard]] std::optional<std::uint64_t> size() const override { return size_; }
+    std::size_t read(std::span<char> /*out*/) override { return 0; }
+
+private:
+    std::optional<std::uint64_t> size_;
+};
+
+TEST(Response, KnownLengthSourceGetsContentLengthAndNoInlineBody) {
+    Response r(StatusCode::Ok);
+    r.setBodySource(std::make_shared<FixedSource>(1234));
+    EXPECT_EQ(framingFor(r, false), BodyFraming::Length);
+    EXPECT_EQ(serialize(r, {}), "HTTP/1.1 200 OK\r\nContent-Length: 1234\r\n\r\n");
+}
+
+TEST(Response, UnknownLengthSourceIsChunkedForHttp11) {
+    Response r(StatusCode::Ok);
+    r.setBodySource(std::make_shared<FixedSource>(std::nullopt));
+    EXPECT_EQ(framingFor(r, false), BodyFraming::Chunked);
+    EXPECT_EQ(serialize(r, {}), "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+}
+
+TEST(Response, UnknownLengthSourceForHttp10IsDelimitedByClose) {
+    Response r(StatusCode::Ok);
+    r.setBodySource(std::make_shared<FixedSource>(std::nullopt));
+    EXPECT_EQ(framingFor(r, true), BodyFraming::UntilClose);
+    EXPECT_EQ(serialize(r, {.keepAlive = true, .http10Client = true}),
+              "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+}
+
+TEST(Response, SetBodyAndSetBodySourceReplaceEachOther) {
+    Response r(StatusCode::Ok, "text");
+    r.setBodySource(std::make_shared<FixedSource>(5));
+    EXPECT_TRUE(r.body().empty());
+    r.setBody("again");
+    EXPECT_EQ(r.bodySource(), nullptr);
+    EXPECT_EQ(r.body(), "again");
 }
 
 // ---- httpDate ------------------------------------------------------------------------

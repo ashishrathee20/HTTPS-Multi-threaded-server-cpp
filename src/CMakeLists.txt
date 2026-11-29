@@ -9,7 +9,10 @@ add_library(hs_core
     http/response.cpp
     utils/json.cpp
     routing/router.cpp
-    middleware/middleware.cpp)
+    middleware/middleware.cpp
+    http/static_support.cpp
+    security/path_guard.cpp
+    filesystem/static_files.cpp)
 add_library(hs::core ALIAS hs_core)
 
 find_package(Threads REQUIRED)

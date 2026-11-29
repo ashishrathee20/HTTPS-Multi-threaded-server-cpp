@@ -1,14 +1,16 @@
 // HTTP/1.1 server with routing and middleware. Runs on Linux and Windows.
 //
-//   http_hello [port=8080] [workers=0]
+//   http_hello [port=8080] [workers=0] [static-dir]
 //   curl -i 'http://127.0.0.1:8080/hello?name=you'
 //   curl -i http://127.0.0.1:8080/api/users/42
 //   curl -i --data-binary 'some data' http://127.0.0.1:8080/echo
 //   curl -i -X DELETE http://127.0.0.1:8080/hello      # 405 with Allow
+//   curl -i http://127.0.0.1:8080/static/              # files from static-dir, if given
 //
 // workers=0 runs handlers on the I/O threads; workers>0 uses a worker pool (and
 // answers 503 when it's saturated). Ctrl+C shuts down gracefully.
 
+#include "hs/filesystem/static_files.hpp"
 #include "hs/http/server.hpp"
 #include "hs/middleware/middleware.hpp"
 #include "hs/routing/router.hpp"
@@ -18,6 +20,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 
@@ -26,7 +30,7 @@ namespace {
 using hs::http::Request;
 using hs::http::Response;
 
-hs::routing::Router makeRouter() {
+hs::routing::Router makeRouter(const char* staticDir) {
     hs::routing::Router router;
     router.use(hs::middleware::requestLogger());
     router.use(hs::middleware::securityHeaders());
@@ -53,6 +57,11 @@ hs::routing::Router makeRouter() {
         res.setHeader("Content-Type", "application/octet-stream");
         res.setBody(req.body);
     });
+
+    if (staticDir != nullptr) {
+        router.get("/static/*path",
+                   hs::filesystem::staticFiles({.root = staticDir, .directoryListing = true}));
+    }
     return router;
 }
 
@@ -63,12 +72,20 @@ int main(int argc, char** argv) {
     std::size_t workers = 0;
     if ((argc > 1 && !hs::examples::parseNumber(argv[1], port)) ||
         (argc > 2 && !hs::examples::parseNumber(argv[2], workers))) {
-        std::cerr << "usage: http_hello [port] [workers]\n";
+        std::cerr << "usage: http_hello [port] [workers] [static-dir]\n";
         return EXIT_FAILURE;
     }
     hs::examples::prepareShutdownSignal();
 
-    const hs::routing::Router router = makeRouter();  // must outlive the server
+    const char* staticDir = argc > 3 ? argv[3] : nullptr;
+    std::optional<hs::routing::Router> built;
+    try {
+        built.emplace(makeRouter(staticDir));
+    } catch (const std::invalid_argument& e) {
+        std::cerr << "error: " << e.what() << '\n';
+        return EXIT_FAILURE;
+    }
+    const hs::routing::Router& router = *built;  // must outlive the server
 
     hs::http::HttpServerOptions options;
     options.tcp.bind = {"127.0.0.1", port};

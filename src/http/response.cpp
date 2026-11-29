@@ -46,10 +46,17 @@ void Response::addHeader(std::string_view name, std::string_view value) {
     headers_.add(std::string(name), std::string(value));
 }
 
+BodyFraming framingFor(const Response& response, bool http10Client) {
+    const auto& source = response.bodySource();
+    if (!source || source->size().has_value()) return BodyFraming::Length;
+    return http10Client ? BodyFraming::UntilClose : BodyFraming::Chunked;
+}
+
 std::string serialize(const Response& response, const SerializeOptions& options) {
     const StatusCode status = response.status();
     const bool bodyAllowed = statusAllowsBody(status);
-    const bool sendBody = bodyAllowed && !options.headRequest;
+    const bool sendBody = bodyAllowed && !options.headRequest && !response.bodySource();
+    const BodyFraming framing = framingFor(response, options.http10Client);
 
     std::string out;
     out.reserve(256 + (sendBody ? response.body().size() : 0));
@@ -72,11 +79,17 @@ std::string serialize(const Response& response, const SerializeOptions& options)
     }
     // A HEAD response carries the Content-Length the GET would have (RFC 9110 §9.3.2).
     if (bodyAllowed) {
-        out += "Content-Length: ";
-        out += std::to_string(response.body().size());
-        out += "\r\n";
+        if (framing == BodyFraming::Chunked) {
+            out += "Transfer-Encoding: chunked\r\n";
+        } else if (framing == BodyFraming::Length) {
+            const auto& source = response.bodySource();
+            out += "Content-Length: ";
+            out += std::to_string(source ? source->size().value_or(0) : response.body().size());
+            out += "\r\n";
+        }
     }
-    if (!options.keepAlive || response.closeRequested()) {
+    const bool untilClose = bodyAllowed && framing == BodyFraming::UntilClose;
+    if (!options.keepAlive || response.closeRequested() || untilClose) {
         out += "Connection: close\r\n";
     } else if (options.http10Client) {
         out += "Connection: keep-alive\r\n";

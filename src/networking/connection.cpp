@@ -293,7 +293,29 @@ void Connection::flush() {
         beginLinger();
         return;
     }
+    if (bufferedOutput() == 0) scheduleDrainNotification();
     updateInterest();
+}
+
+void Connection::scheduleDrainNotification() {
+    if (!handler_->onOutputDrained || drainNotifyPending_ || state_ != State::Open) return;
+    drainNotifyPending_ = true;
+    const std::weak_ptr<Connection> weak = shared_from_this();
+    loop_.post([weak] {
+        const ConnectionPtr conn = weak.lock();
+        if (!conn) return;
+        conn->drainNotifyPending_ = false;
+        if (conn->state_ != State::Open) return;
+        try {
+            conn->handler_->onOutputDrained(conn);
+        } catch (const std::exception& e) {
+            logHandlerError("onOutputDrained", &e);
+            conn->closeNow(CloseReason::Error);
+        } catch (...) {
+            logHandlerError("onOutputDrained", nullptr);
+            conn->closeNow(CloseReason::Error);
+        }
+    });
 }
 
 void Connection::updateInterest() {

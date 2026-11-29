@@ -56,6 +56,7 @@ public:
         std::uint64_t timeouts = 0;       // 408
         std::uint64_t rejectedBusy = 0;   // 503 from a full worker queue
         std::uint64_t handlerErrors = 0;  // 500 from a throwing handler
+        std::uint64_t streamErrors = 0;   // body source failed mid-response (connection closed)
     };
 
     HttpServer(HttpServerOptions options, Handler handler);
@@ -82,8 +83,17 @@ private:
     void process(const net::ConnectionPtr& conn, std::string& input);
     void dispatch(const net::ConnectionPtr& conn, ConnState& st, Request request);
     Response runHandler(Request& request);
-    static void deliver(const net::ConnectionPtr& conn, ConnState& st, const std::string& bytes,
-                        bool close);
+    // A serialized response head (or whole response) plus an optional body to stream.
+    struct Prepared {
+        std::string bytes;
+        std::shared_ptr<BodySource> source;  // set: stream it after `bytes`
+        bool chunked = false;
+        bool close = false;
+    };
+    static Prepared prepare(const Response& res, bool head, bool keepAlive, bool http10);
+    void deliver(const net::ConnectionPtr& conn, ConnState& st, Prepared p);
+    void pump(const net::ConnectionPtr& conn, ConnState& st);
+    static void finish(const net::ConnectionPtr& conn, ConnState& st, bool close);
     void reject(const net::ConnectionPtr& conn, ConnState& st, StatusCode status,
                 std::string_view reason, bool head = false);
     void updateTimer(const net::ConnectionPtr& conn, ConnState& st, const std::string& input);
@@ -101,6 +111,7 @@ private:
     std::atomic<std::uint64_t> timeouts_{0};
     std::atomic<std::uint64_t> rejectedBusy_{0};
     std::atomic<std::uint64_t> handlerErrors_{0};
+    std::atomic<std::uint64_t> streamErrors_{0};
 };
 
 }  // namespace hs::http

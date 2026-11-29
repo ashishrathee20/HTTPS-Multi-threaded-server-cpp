@@ -70,4 +70,11 @@ namespace hs::utils {
 /// '+' becomes a space, then the same rules as percentDecode() apply.
 [[nodiscard]] std::optional<std::string> formDecode(std::string_view s);
 
+/// Percent-encodes everything except RFC 3986 unreserved characters (A-Z a-z 0-9 - . _ ~),
+/// so the result is safe as a single path segment or query value.
+[[nodiscard]] std::string percentEncode(std::string_view s);
+
+/// Escapes & < > " ' for HTML text and attribute values.
+[[nodiscard]] std::string htmlEscape(std::string_view s);
+
 }  // namespace hs::utils

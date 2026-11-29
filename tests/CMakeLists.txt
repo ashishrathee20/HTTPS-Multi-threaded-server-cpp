@@ -45,7 +45,10 @@ set(UNIT_SOURCES
     unit/http/parser_test.cpp
     unit/http/response_test.cpp
     unit/utils/json_test.cpp
-    unit/routing/router_test.cpp)
+    unit/routing/router_test.cpp
+    unit/http/static_support_test.cpp
+    unit/security/path_guard_test.cpp
+    unit/filesystem/static_files_test.cpp)
 if(HAS_NETWORKING)
     hs_add_test(hs_unit_tests LABEL unit
         SOURCES ${UNIT_SOURCES} unit/networking/event_loop_test.cpp
@@ -62,6 +65,8 @@ if(HAS_NETWORKING)
                 integration/concurrency/offload_test.cpp
                 integration/http/http_server_test.cpp
                 integration/http/routing_test.cpp
+                integration/http/streaming_test.cpp
+                integration/http/static_files_test.cpp
         LIBS hs_test_support)
 
     hs_add_test(hs_stress_tests LABEL stress
