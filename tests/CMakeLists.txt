@@ -49,6 +49,7 @@ set(UNIT_SOURCES
     unit/http/response_test.cpp
     unit/utils/json_test.cpp
     unit/routing/router_test.cpp
+    unit/utils/json_value_test.cpp
     unit/http/static_support_test.cpp
     unit/security/path_guard_test.cpp
     unit/filesystem/static_files_test.cpp)
@@ -75,6 +76,8 @@ if(HAS_NETWORKING)
     if(HS_HAS_TLS)
         hs_add_test(hs_tls_tests LABEL integration
             SOURCES integration/tls/tls_test.cpp
+                    integration/tls/https_client_test.cpp
+                    unit/security/password_test.cpp
             LIBS hs_test_support)
     endif()
 

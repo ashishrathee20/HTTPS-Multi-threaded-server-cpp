@@ -12,6 +12,8 @@
 #   cppcoreguidelines-pro-type-vararg      POSIX APIs (open, fcntl) are variadic
 #   cppcoreguidelines-pro-bounds-*         C APIs take raw arrays; we wrap them in std::span/array
 #   performance-enum-size                  no measurable benefit for small control enums
+#   misc-no-recursion                      the JSON reader is recursive descent with an explicit,
+#                                          tested depth limit; recursion there is bounded by design
 #   readability-redundant-member-init      contradicts GCC's -Wmissing-field-initializers: a
 #                                          member omitted from a designated initializer needs `{}`
 Checks: >
@@ -42,6 +44,7 @@ Checks: >
   -readability-braces-around-statements,
   -readability-make-member-function-const,
   -readability-redundant-member-init,
+  -misc-no-recursion,
   -readability-magic-numbers,
   -readability-identifier-length,
   -readability-function-cognitive-complexity

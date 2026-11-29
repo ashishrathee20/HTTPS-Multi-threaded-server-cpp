@@ -8,6 +8,7 @@ add_library(hs_core
     http/parser.cpp
     http/response.cpp
     utils/json.cpp
+    utils/json_value.cpp
     routing/router.cpp
     middleware/middleware.cpp
     http/static_support.cpp
@@ -38,7 +39,7 @@ endif()
 # ---- TLS (OpenSSL) ------------------------------------------------------------------
 # Optional: without OpenSSL the server builds and serves plain HTTP.
 if(HS_HAS_TLS)  # found in the top-level CMakeLists
-    target_sources(hs_core PRIVATE security/tls.cpp)
+    target_sources(hs_core PRIVATE security/tls.cpp security/password.cpp client/https_client.cpp)
     # PUBLIC: the tests drive a real OpenSSL client against the server.
     target_link_libraries(hs_core PUBLIC OpenSSL::SSL OpenSSL::Crypto)
     target_compile_definitions(hs_core PUBLIC HS_HAS_TLS=1)
