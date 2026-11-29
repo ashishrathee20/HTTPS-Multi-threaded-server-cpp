@@ -1,0 +1,37 @@
+# hs_core: the server library. Modules are added here as each roadmap phase lands.
+add_library(hs_core
+    utils/strings.cpp
+    concurrency/thread_pool.cpp)
+add_library(hs::core ALIAS hs_core)
+
+find_package(Threads REQUIRED)
+target_link_libraries(hs_core PUBLIC Threads::Threads)
+
+target_include_directories(hs_core
+    PUBLIC  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})  # private headers, e.g. "networking/poller.hpp"
+target_compile_features(hs_core PUBLIC cxx_std_20)
+hs_set_warnings(hs_core)
+
+# ---- networking ----------------------------------------------------------------
+# One readiness backend per platform, chosen at configure time (see root CMakeLists).
+if(NOT HS_NETWORKING_BACKEND STREQUAL "none")
+    target_sources(hs_core PRIVATE
+        networking/endpoint.cpp
+        networking/event_loop.cpp
+        networking/connection.cpp
+        networking/tcp_server.cpp)
+endif()
+
+if(HS_NETWORKING_BACKEND STREQUAL "epoll")
+    target_sources(hs_core PRIVATE
+        networking/platform/socket_posix.cpp
+        networking/platform/epoll_poller.cpp)
+elseif(HS_NETWORKING_BACKEND STREQUAL "wsapoll")
+    target_sources(hs_core PRIVATE
+        networking/platform/socket_win32.cpp
+        networking/platform/wsapoll_poller.cpp)
+    target_link_libraries(hs_core PUBLIC ws2_32)
+    # Windows 10+ APIs (WSAPoll needs Vista+, WSA_FLAG_NO_HANDLE_INHERIT needs 7 SP1+).
+    target_compile_definitions(hs_core PUBLIC _WIN32_WINNT=0x0A00)
+endif()

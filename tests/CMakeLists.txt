@@ -1,0 +1,69 @@
+include(FetchContent)
+
+# Pinned GoogleTest release. Fetched at configure time so no system package is needed.
+FetchContent_Declare(googletest
+    URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SYSTEM)  # third-party headers: don't apply our warnings to them
+set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)  # match MSVC's default /MD runtime
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(googletest)
+
+include(GoogleTest)
+
+# hs_add_test(<name> LABEL <label> SOURCES <files...> [LIBS <libs...>])
+function(hs_add_test name)
+    cmake_parse_arguments(ARG "" "LABEL" "SOURCES;LIBS" ${ARGN})
+    add_executable(${name} ${ARG_SOURCES})
+    target_link_libraries(${name} PRIVATE hs::core GTest::gtest_main ${ARG_LIBS})
+    hs_set_warnings(${name})
+    gtest_discover_tests(${name}
+        DISCOVERY_MODE PRE_TEST
+        PROPERTIES LABELS ${ARG_LABEL} TIMEOUT 120)
+endfunction()
+
+# Header-only helpers (eventually(), Gate) usable by every test, networking or not.
+add_library(hs_test_sync INTERFACE)
+target_include_directories(hs_test_sync INTERFACE support)
+
+set(HAS_NETWORKING FALSE)
+if(NOT HS_NETWORKING_BACKEND STREQUAL "none")
+    set(HAS_NETWORKING TRUE)
+
+    # Blocking test client / socket pair, written against the raw OS API.
+    add_library(hs_test_support STATIC support/test_client.cpp)
+    target_include_directories(hs_test_support PUBLIC support)
+    target_link_libraries(hs_test_support PUBLIC hs::core hs_test_sync)
+    hs_set_warnings(hs_test_support)
+endif()
+
+# ---- unit: fast, no TCP beyond local loopback pairs -----------------------------
+set(UNIT_SOURCES
+    unit/utils/strings_test.cpp
+    unit/concurrency/bounded_queue_test.cpp
+    unit/concurrency/thread_pool_test.cpp)
+if(HAS_NETWORKING)
+    hs_add_test(hs_unit_tests LABEL unit
+        SOURCES ${UNIT_SOURCES} unit/networking/event_loop_test.cpp
+        LIBS hs_test_support)
+else()
+    hs_add_test(hs_unit_tests LABEL unit SOURCES ${UNIT_SOURCES} LIBS hs_test_sync)
+endif()
+
+# ---- integration / stress: real loopback TCP --------------------------------------
+if(HAS_NETWORKING)
+    hs_add_test(hs_integration_tests LABEL integration
+        SOURCES integration/networking/socket_test.cpp
+                integration/networking/tcp_server_test.cpp
+                integration/concurrency/offload_test.cpp
+        LIBS hs_test_support)
+
+    hs_add_test(hs_stress_tests LABEL stress
+        SOURCES stress/tcp_server_stress_test.cpp
+                stress/thread_pool_stress_test.cpp
+        LIBS hs_test_support)
+else()
+    hs_add_test(hs_stress_tests LABEL stress
+        SOURCES stress/thread_pool_stress_test.cpp
+        LIBS hs_test_sync)
+endif()

@@ -1,0 +1,101 @@
+# HTTPS Multithreaded Server (C++20)
+
+A multithreaded HTTP/HTTPS server written from the socket layer up in modern C++. It's a learning project in networking, concurrency, TLS and systems security.
+
+> **Status: under active redesign.** The original Windows file server works and lives in [`legacy/`](legacy/). A new cross-platform engine (event loop + worker pool, strict HTTP/1.1 parser, OpenSSL TLS) is being built phase by phase. See [docs/ROADMAP.md](docs/ROADMAP.md) for exactly what's done and what's still to do. Features are listed here only once they're implemented and tested.
+
+| Document | Contents |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The current design, the target design, and why |
+| [docs/SECURITY.md](docs/SECURITY.md) | Audit findings, fixes, and the security model |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Phase-by-phase plan and progress |
+
+---
+
+## Building (new engine, Linux / WSL)
+
+**Prerequisites:** a C++20 compiler (GCC 12+ or Clang 16+), CMake ≥ 3.25, Ninja, and OpenSSL 3 development headers. GoogleTest is downloaded automatically at configure time.
+
+```bash
+# Ubuntu / WSL
+sudo apt install build-essential cmake ninja-build libssl-dev clang clang-tidy clang-format
+
+cmake --preset debug          # configure → build/debug
+cmake --build --preset debug  # build
+ctest --preset debug          # run the tests
+```
+
+| Preset | Purpose |
+|---|---|
+| `debug` | Development build |
+| `release` | Optimized build |
+| `asan-ubsan` | AddressSanitizer + UndefinedBehaviorSanitizer |
+| `tsan` | ThreadSanitizer (for concurrency work) |
+| `msvc` | Windows, Visual Studio 2022 (also builds `legacy_server`) |
+| `mingw-cross` | Cross-compile for Windows from Linux. Under WSL, `ctest --preset mingw-cross` runs the tests natively on the Windows host. Needs `sudo apt install g++-mingw-w64-x86-64-posix`. |
+
+Networking backends: **epoll** on Linux, **WSAPoll** on Windows. Other platforms build the utilities only.
+
+Add `-DHS_WARNINGS_AS_ERRORS=ON` to the configure step to fail on any compiler warning, which is what CI does. To use Clang, set `CXX=clang++` before configuring.
+
+Run one group of tests with `ctest --preset debug -L unit` (or `-L integration`, `-L stress`).
+
+**Try the TCP layer:**
+
+```bash
+./build/debug/examples/echo_server 9000 &      # port, I/O threads (default: all cores)
+printf 'hello\n' | nc -q1 127.0.0.1 9000       # → hello
+kill -INT %1                                   # graceful shutdown
+```
+
+**Formatting and static analysis:**
+
+```bash
+find include src tests -name '*.[ch]pp' | xargs clang-format -i
+CXX=clang++ cmake -S . -B build/clang-debug -G Ninja
+run-clang-tidy -p build/clang-debug "$PWD/(src|tests|examples)/"
+```
+
+**Development TLS certificate** (self-signed, git-ignored, local use only):
+
+```bash
+scripts/gen-dev-cert.sh      # writes ./cert.pem and ./key.pem
+```
+
+---
+
+## Project layout
+
+```
+include/hs/     public headers, one folder per module (utils/, networking/, concurrency/ so far)
+src/            implementation, mirroring include/hs/; platform code in src/<module>/platform/
+tests/          unit/ (no network), integration/ (loopback TCP), stress/ (run these under TSan), support/
+examples/       runnable programs (echo_server so far)
+legacy/         the original Windows server (kept building until the new engine reaches parity)
+scripts/        developer scripts
+cmake/          CMake helpers
+docs/           architecture, security, roadmap
+```
+
+Headers live under `include/hs/` rather than straight under `include/`, so `#include "hs/http/parser.hpp"` can't collide with another library's `http/parser.hpp`.
+
+---
+
+## Legacy server (Windows)
+
+This is the original app: a login page, per-user file browser and download, and a holiday lookup using the Festivo API.
+
+**Build:**
+
+```powershell
+cmake --preset msvc -DOPENSSL_ROOT_DIR="C:/Program Files/OpenSSL-Win64"
+cmake --build --preset msvc
+```
+
+**Run:** start it from the repository root, which is where it looks for `users.txt`, `cert.pem` and `key.pem`. It asks for a port, then serves `https://localhost:<port>`.
+
+**Users:** add `username:password` lines to `users.txt` and restart. On startup, plaintext passwords are replaced with PBKDF2-SHA256 hashes. Each user's files go in `user_data/<username>/`.
+
+**Holiday feature:** create a free API key at Festivo and save it on the Holidays page. `legacy/test_holiday_api.py --api-key KEY` checks the key and the local endpoint.
+
+The legacy server binds to `127.0.0.1` only and has known open issues, listed in [docs/SECURITY.md](docs/SECURITY.md). Don't expose it to a network.

@@ -1,0 +1,47 @@
+---
+# Static analysis for project code (include/hs, src, tests).
+# Use a *Clang* build's compile database (GCC-only warning flags confuse clang-tidy):
+#   CXX=clang++ cmake -S . -B build/clang-debug -G Ninja
+#   run-clang-tidy -p build/clang-debug "$PWD/(src|tests|examples)/"
+# (anchored so third-party code under build/_deps/*-src/ isn't analysed)
+#
+# Disabled on purpose:
+#   modernize-use-designated-initializers  positional init is clear for 2-3 field aggregates
+#   readability-make-member-function-const methods like Socket::setNoDelay() mutate the OS
+#                                          object even though no C++ member changes
+#   cppcoreguidelines-pro-type-vararg      POSIX APIs (open, fcntl) are variadic
+#   cppcoreguidelines-pro-bounds-*         C APIs take raw arrays; we wrap them in std::span/array
+#   performance-enum-size                  no measurable benefit for small control enums
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-*,
+  clang-analyzer-*,
+  concurrency-*,
+  cppcoreguidelines-*,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-avoid-do-while,
+  misc-*,
+  -misc-non-private-member-variables-in-classes,
+  -misc-include-cleaner,
+  modernize-*,
+  -modernize-use-trailing-return-type,
+  -modernize-use-designated-initializers,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  performance-*,
+  -performance-enum-size,
+  portability-*,
+  -portability-avoid-pragma-once,
+  readability-*,
+  -readability-braces-around-statements,
+  -readability-make-member-function-const,
+  -readability-magic-numbers,
+  -readability-identifier-length,
+  -readability-function-cognitive-complexity
+HeaderFilterRegex: 'include/hs/.*'
+WarningsAsErrors: ''
+FormatStyle: file
