@@ -13,6 +13,7 @@
 #include "hs/networking/endpoint.hpp"
 #include "hs/networking/event_loop.hpp"
 #include "hs/networking/socket.hpp"
+#include "hs/networking/stream_transform.hpp"
 
 #include <any>
 #include <atomic>
@@ -57,6 +58,9 @@ struct ConnectionLimits {
     std::chrono::milliseconds idleTimeout{60'000};
     /// Upper bound on the Lingering phase.
     std::chrono::milliseconds lingerTimeout{2'000};
+    /// With a StreamTransform (TLS): close unless the handshake completes within this.
+    /// Absolute, so a client trickling handshake bytes can't hold a connection open.
+    std::chrono::milliseconds handshakeTimeout{10'000};
 };
 
 class Connection : public std::enable_shared_from_this<Connection> {
@@ -72,12 +76,16 @@ public:
         InputLimit,  ///< handler left more than maxBufferedInput unconsumed
         Local,       ///< close() / closeAfterFlush() called by the application
         ServerShutdown,
+        TlsError,          ///< the StreamTransform reported a protocol error
+        HandshakeTimeout,  ///< the StreamTransform handshake took too long
     };
 
     /// Created by TcpServer. `onClosed` is the server's bookkeeping hook.
+    /// `transform` may be null (plain TCP).
     Connection(EventLoop& loop, Socket socket, Id id, Endpoint peer, const ConnectionLimits& limits,
-               std::shared_ptr<const ConnectionHandler> handler, ClosedCallback onClosed);
-    ~Connection() = default;
+               std::shared_ptr<const ConnectionHandler> handler, ClosedCallback onClosed,
+               std::unique_ptr<StreamTransform> transform = nullptr);
+    ~Connection();
     Connection(const Connection&) = delete;
     Connection& operator=(const Connection&) = delete;
     Connection(Connection&&) = delete;
@@ -113,6 +121,10 @@ public:
     // Loop thread only:
     [[nodiscard]] bool isOpen() const noexcept { return state_ == State::Open; }
     [[nodiscard]] CloseReason closeReason() const noexcept { return closeReason_; }
+    /// True once a transform's handshake is done (always true without one).
+    [[nodiscard]] bool secureChannelReady() const noexcept {
+        return !transform_ || transform_->handshakeComplete();
+    }
     [[nodiscard]] std::size_t bufferedOutput() const noexcept {
         return output_.size() - outputOffset_;
     }
@@ -127,6 +139,9 @@ private:
 
     void handleEvents(unsigned events);
     void handleRead();
+    bool readPlain(bool& received, bool& peerClosed);
+    bool readTransformed(bool& received, bool& peerClosed);
+    void writeWire(std::string_view data);
     bool deliverInput();
     void scheduleRedelivery();
     void scheduleDrainNotification();
@@ -146,6 +161,7 @@ private:
     const ConnectionLimits limits_;
     const std::shared_ptr<const ConnectionHandler> handler_;
     ClosedCallback onClosed_;
+    std::unique_ptr<StreamTransform> transform_;
 
     State state_ = State::Created;
     CloseReason closeReason_ = CloseReason::None;
@@ -154,15 +170,19 @@ private:
     bool appPaused_ = false;      // pauseReading()
     bool redeliveryPending_ = false;
     bool drainNotifyPending_ = false;
+    bool shutdownSent_ = false;        // transform close_notify queued
     std::atomic<bool> closed_{false};  // mirrors state_ == Closed for other threads
 
     EventLoop::WatchId watchId_ = 0;
     EventLoop::TimerId idleTimer_ = 0;
     EventLoop::TimerId lingerTimer_ = 0;
+    EventLoop::TimerId handshakeTimer_ = 0;
     EventLoop::Clock::time_point lastActivity_;
 
     std::string input_;
     std::string output_;
+    std::string raw_;               // scratch: undecoded bytes from the socket (transform only)
+    std::string wire_;              // scratch: transform output for the socket
     std::size_t outputOffset_ = 0;  // bytes of output_ already sent
     std::any context_;
 };

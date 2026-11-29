@@ -35,6 +35,18 @@ if(NOT HS_NETWORKING_BACKEND STREQUAL "none")
         http/server.cpp)  # HttpServer needs TcpServer
 endif()
 
+# ---- TLS (OpenSSL) ------------------------------------------------------------------
+# Optional: without OpenSSL the server builds and serves plain HTTP.
+if(HS_HAS_TLS)  # found in the top-level CMakeLists
+    target_sources(hs_core PRIVATE security/tls.cpp)
+    # PUBLIC: the tests drive a real OpenSSL client against the server.
+    target_link_libraries(hs_core PUBLIC OpenSSL::SSL OpenSSL::Crypto)
+    target_compile_definitions(hs_core PUBLIC HS_HAS_TLS=1)
+    if(WIN32)  # static OpenSSL needs these system libraries
+        target_link_libraries(hs_core PUBLIC crypt32 ws2_32 user32 advapi32)
+    endif()
+endif()
+
 if(HS_NETWORKING_BACKEND STREQUAL "epoll")
     target_sources(hs_core PRIVATE
         networking/platform/socket_posix.cpp

@@ -34,6 +34,11 @@ public:
     /// Read until `n` bytes arrive, the peer closes, or `timeout` expires.
     [[nodiscard]] std::string recvExactly(std::size_t n, std::chrono::milliseconds timeout = 5s);
 
+    /// Wait up to `timeout` and return whatever arrives (at most `maxBytes`). An empty
+    /// result means timeout or peer close; `closed` (if given) says which.
+    [[nodiscard]] std::string recvSome(std::size_t maxBytes, std::chrono::milliseconds timeout,
+                                       bool* closed = nullptr);
+
     /// Wait for the server to close the connection (EOF or reset), discarding any data.
     [[nodiscard]] bool waitForClose(std::chrono::milliseconds timeout = 5s);
 

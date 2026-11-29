@@ -34,6 +34,9 @@ if(NOT HS_NETWORKING_BACKEND STREQUAL "none")
     add_library(hs_test_support STATIC support/test_client.cpp)
     target_include_directories(hs_test_support PUBLIC support)
     target_link_libraries(hs_test_support PUBLIC hs::core hs_test_sync)
+    if(HS_HAS_TLS)
+        target_sources(hs_test_support PRIVATE support/tls_test_support.cpp)
+    endif()
     hs_set_warnings(hs_test_support)
 endif()
 
@@ -68,6 +71,12 @@ if(HAS_NETWORKING)
                 integration/http/streaming_test.cpp
                 integration/http/static_files_test.cpp
         LIBS hs_test_support)
+
+    if(HS_HAS_TLS)
+        hs_add_test(hs_tls_tests LABEL integration
+            SOURCES integration/tls/tls_test.cpp
+            LIBS hs_test_support)
+    endif()
 
     hs_add_test(hs_stress_tests LABEL stress
         SOURCES stress/tcp_server_stress_test.cpp

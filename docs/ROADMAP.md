@@ -113,12 +113,19 @@ Verified: 275 tests (57 new) across the Linux matrix and natively on Windows; cl
 - Not supported (documented): multiple byte ranges (answered with the full body, which RFC 9110 allows); obsolete RFC 850 / asctime dates in conditional headers (ignored, so the client gets a full response).
 - Limitation (documented in `path_guard.hpp`): check-then-open isn't atomic; don't serve a tree that untrusted users can write to.
 
-## Phase 8: TLS ☐
+## Phase 8: TLS ☑ (Linux + Windows)
 
-- ☐ `TlsContext` (TLS 1.2+, secure defaults, `check_private_key`, config paths)
-- ☐ `TlsSession` on memory BIOs; non-blocking handshake on the loop
-- ☐ `scripts/gen-dev-cert.sh`
-- ☐ Tests: valid handshake against a generated CA, TLS 1.0/1.1 rejected, wrong-key cert rejected at startup, handshake timeout
+Verified: 289 tests (14 new TLS tests) across the Linux matrix, and natively on Windows with OpenSSL 3.5.5 cross-built for MinGW (all 14 TLS tests pass there too); clang-tidy 0 findings. Exercised with curl and `openssl s_client` through `http_hello 8443 0 - cert.pem key.pem`: TLS 1.3, ALPN `http/1.1`, `X25519MLKEM768` key exchange (OpenSSL 3.5's hybrid post-quantum default), certificate verification OK.
+
+- ☑ `net::StreamTransform`: a transport-agnostic byte transform inside `Connection` (no OpenSSL in the networking layer). The protocol layer stays plaintext; the HTTP engine needed no changes. Handshake timeout (absolute: trickling handshake bytes doesn't extend it); orderly close sends TLS close_notify before FIN; protocol errors flush the alert and close.
+- ☑ `security::TlsContext` / `TlsSession` on OpenSSL memory BIOs: TLS 1.2 minimum (optional TLS 1.3-only), ECDHE + AEAD suites only (Mozilla intermediate), server cipher preference, no compression, no renegotiation, `SSL_MODE_RELEASE_BUFFERS`, ALPN `http/1.1`, certificate/key mismatch refused at startup with OpenSSL's reason, UTF-8-safe file paths
+- ☑ Optional dependency: `HS_ENABLE_TLS` (default ON); without OpenSSL the server builds plain-HTTP only. MinGW: OpenSSL 3.5.5 from the official tarball (SHA-256 verified), configured `no-shared no-quic` (Ubuntu's MinGW headers lack a Windows constant the QUIC code uses).
+- ☑ Tests (`hs_tls_tests`): certificates generated at runtime (CA + server cert with SAN; no private keys in the repo); the client verifies chain and hostname, with negative controls (wrong hostname, untrusted CA) proving it; TLS 1.3 + ALPN, TLS 1.2 allowed, TLS 1.0/1.1 refused by the server, TLS 1.3-only mode, keep-alive + pipelining + a 6 MiB body, worker pool, close_notify on `Connection: close`, 16 concurrent clients, plaintext HTTP on the TLS port gets no HTTP response, silent and trickling clients dropped by the handshake timeout, garbage records close only that connection
+- ☑ Mutation-checked: no handshake timer, no close_notify, TLS errors ignored, no ALPN, TLS 1.3-only ignored: each caught. Lowering the minimum to TLS 1.0 alone is survived because OpenSSL's default security level independently refuses TLS < 1.2; lowering that too is caught.
+- ☑ `examples/http_hello` serves HTTPS given a certificate and key, and sends HSTS only then
+- ☑ ThreadSanitizer investigation: the parallel TSan runs reported a race inside the system libcrypto (two I/O threads, each with its own session). To decide rather than guess, OpenSSL 3.5.5 was rebuilt with `-fsanitize=thread` and linked statically: the concurrent TLS test then ran 24 times in parallel, plus the whole TLS suite 5 times, with zero reports. So it was a false positive (TSan can't see the atomics inside an uninstrumented libcrypto). `tests/tsan.supp` suppresses only reports originating inside libcrypto/libssl; a race planted in this project's TLS code is still reported with the suppressions active (checked).
+- ☑ Build fixes found on the way: a static OpenSSL needs `Threads` and `ZLIB` found before `find_package(OpenSSL)`; the streaming pacing test read 64 MiB under a 20 s limit, too tight for TSan on a loaded machine (now 24 MiB, still 3x the asserted bound, and 60 s).
+- Not done: client-certificate authentication (mTLS), OCSP stapling, SNI-based multiple certificates, certificate hot-reload. Listed for later; none is needed for the example app.
 
 ## Phase 8b: Example-app migration ☐
 

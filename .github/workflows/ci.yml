@@ -54,7 +54,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build g++-mingw-w64-x86-64-posix
       - name: Configure
-        run: cmake --preset mingw-cross -DHS_WARNINGS_AS_ERRORS=ON
+        # No MinGW OpenSSL on the runner; TLS is covered by the Linux and MSVC jobs.
+        run: cmake --preset mingw-cross -DHS_WARNINGS_AS_ERRORS=ON -DHS_ENABLE_TLS=OFF
       - name: Build
         run: cmake --build --preset mingw-cross
 

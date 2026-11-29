@@ -22,14 +22,18 @@ void logHandlerError(const char* callback, const std::exception* e) {
 
 Connection::Connection(EventLoop& loop, Socket socket, Id id, Endpoint peer,
                        const ConnectionLimits& limits,
-                       std::shared_ptr<const ConnectionHandler> handler, ClosedCallback onClosed)
+                       std::shared_ptr<const ConnectionHandler> handler, ClosedCallback onClosed,
+                       std::unique_ptr<StreamTransform> transform)
     : loop_(loop),
       socket_(std::move(socket)),
       id_(id),
       peer_(std::move(peer)),
       limits_(limits),
       handler_(std::move(handler)),
-      onClosed_(std::move(onClosed)) {}
+      onClosed_(std::move(onClosed)),
+      transform_(std::move(transform)) {}
+
+Connection::~Connection() = default;
 
 // ---- lifecycle ----------------------------------------------------------------
 
@@ -55,6 +59,15 @@ void Connection::start() {
 
     state_ = State::Open;
     if (limits_.idleTimeout.count() > 0) armIdleTimer(limits_.idleTimeout);
+    if (transform_ && limits_.handshakeTimeout.count() > 0) {
+        const std::weak_ptr<Connection> weak = self;
+        handshakeTimer_ = loop_.runAfter(limits_.handshakeTimeout, [weak] {
+            const ConnectionPtr conn = weak.lock();
+            if (!conn) return;
+            conn->handshakeTimer_ = 0;
+            if (!conn->secureChannelReady()) conn->closeNow(CloseReason::HandshakeTimeout);
+        });
+    }
 
     if (handler_->onOpen) {
         try {
@@ -79,6 +92,16 @@ void Connection::closeAfterFlush() {
 
 void Connection::beginDrain(CloseReason reason) {
     if (state_ != State::Open) return;
+    // An orderly TLS close: close_notify goes out ahead of the FIN, so the peer can
+    // tell a complete response from a truncated one.
+    if (transform_ && !shutdownSent_ && reason != CloseReason::TlsError &&
+        transform_->handshakeComplete()) {
+        shutdownSent_ = true;
+        wire_.clear();
+        transform_->shutdown(wire_);
+        writeWire(wire_);
+        if (state_ != State::Open) return;  // the write failed and closed us
+    }
     state_ = State::Draining;
     drainReason_ = reason;
     if (bufferedOutput() == 0) {
@@ -115,12 +138,16 @@ void Connection::closeNow(CloseReason reason) {
     closeReason_ = reason;
     loop_.cancelTimer(idleTimer_);
     loop_.cancelTimer(lingerTimer_);
+    loop_.cancelTimer(handshakeTimer_);
     if (watchId_ != 0) loop_.unwatch(watchId_);  // deregister *before* closing the descriptor
     watchId_ = 0;
     socket_.close();
     std::string().swap(input_);
     std::string().swap(output_);
+    std::string().swap(raw_);
+    std::string().swap(wire_);
     outputOffset_ = 0;
+    transform_.reset();  // free TLS state now, not when the last reference goes
 
     if (handler_->onClose) {
         try {
@@ -153,7 +180,19 @@ void Connection::handleEvents(unsigned events) {
 void Connection::handleRead() {
     bool received = false;
     bool peerClosed = false;
+    const bool ok =
+        transform_ ? readTransformed(received, peerClosed) : readPlain(received, peerClosed);
+    if (!ok) return;  // closed
 
+    if (received) {
+        lastActivity_ = EventLoop::Clock::now();
+        if (!deliverInput()) return;
+    }
+    if (peerClosed) beginDrain(CloseReason::PeerClosed);
+}
+
+// Plain TCP: socket bytes go straight into input_. Returns false if it closed us.
+bool Connection::readPlain(bool& received, bool& peerClosed) {
     for (int i = 0; i < kMaxReadsPerEvent; ++i) {
         const std::size_t before = input_.size();
         input_.resize(before + limits_.readChunkSize);
@@ -171,15 +210,51 @@ void Connection::handleRead() {
             break;
         }
         closeNow(CloseReason::Error);
-        return;
+        return false;
     }
+    return true;
+}
 
-    if (received) {
+// With a transform: socket bytes go through it; only plaintext reaches input_.
+// Handshake replies and alerts go straight back to the socket.
+bool Connection::readTransformed(bool& received, bool& peerClosed) {
+    for (int i = 0; i < kMaxReadsPerEvent; ++i) {
+        raw_.resize(limits_.readChunkSize);
+        const IoResult r = socket_.read({raw_.data(), raw_.size()});
+        if (r.status == IoStatus::WouldBlock) break;
+        if (r.status == IoStatus::Closed) {
+            peerClosed = true;  // TCP FIN without close_notify: possible truncation attack,
+            break;              // but the request parser only acts on complete messages
+        }
+        if (r.status != IoStatus::Ok) {
+            closeNow(CloseReason::Error);
+            return false;
+        }
         lastActivity_ = EventLoop::Clock::now();
-        if (!deliverInput()) return;
-    }
 
-    if (peerClosed) beginDrain(CloseReason::PeerClosed);
+        const std::size_t before = input_.size();
+        wire_.clear();
+        const auto status = transform_->receive({raw_.data(), r.bytes}, input_, wire_);
+        if (!wire_.empty()) writeWire(wire_);
+        if (state_ == State::Closed) return false;
+        if (input_.size() > before) received = true;
+        if (handshakeTimer_ != 0 && transform_->handshakeComplete()) {
+            loop_.cancelTimer(handshakeTimer_);
+            handshakeTimer_ = 0;
+        }
+        if (status == StreamTransform::Status::Failed) {
+            // A protocol error: whatever alert the transform produced is already
+            // queued; flush it and close, without a close_notify.
+            beginDrain(CloseReason::TlsError);
+            return false;
+        }
+        if (status == StreamTransform::Status::PeerClosed) {
+            peerClosed = true;
+            break;
+        }
+        if (r.bytes < raw_.size()) break;  // socket drained
+    }
+    return true;
 }
 
 // Hands buffered input to onData. Returns false if the connection closed meanwhile.
@@ -250,6 +325,22 @@ void Connection::send(std::string_view data) {
         loop_.post([self = shared_from_this(), copy = std::string(data)] { self->send(copy); });
         return;
     }
+    if (data.empty() || (state_ != State::Open && state_ != State::Draining)) return;
+    if (!transform_) {
+        writeWire(data);
+        return;
+    }
+    wire_.clear();
+    if (transform_->send(data, wire_) == StreamTransform::Status::Failed) {
+        std::cerr << "[connection] transform send failed: " << transform_->lastError() << '\n';
+        closeNow(CloseReason::TlsError);
+        return;
+    }
+    writeWire(wire_);
+}
+
+// Queues bytes that are ready for the socket (already transformed, if a transform is set).
+void Connection::writeWire(std::string_view data) {
     if (data.empty() || (state_ != State::Open && state_ != State::Draining)) return;
 
     // Fast path: nothing queued, so try the socket directly and only buffer the rest.

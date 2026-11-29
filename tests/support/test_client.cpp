@@ -169,6 +169,20 @@ std::string TestClient::recvExactly(std::size_t n, std::chrono::milliseconds tim
     return out;
 }
 
+std::string TestClient::recvSome(std::size_t maxBytes, std::chrono::milliseconds timeout,
+                                 bool* closed) {
+    if (closed != nullptr) *closed = false;
+    if (!waitReadable(fd_, timeout)) return {};
+    std::string out(std::min<std::size_t>(maxBytes, 65536), '\0');
+    const auto got = ::recv(fd_, out.data(), ioLen(out.size()), 0);
+    if (got <= 0) {
+        if (closed != nullptr) *closed = true;
+        return {};
+    }
+    out.resize(static_cast<std::size_t>(got));
+    return out;
+}
+
 bool TestClient::waitForClose(std::chrono::milliseconds timeout) {
     std::array<char, 65536> buf{};
     const auto deadline = std::chrono::steady_clock::now() + timeout;

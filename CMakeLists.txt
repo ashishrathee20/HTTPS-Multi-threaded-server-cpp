@@ -19,6 +19,7 @@ option(HS_WARNINGS_AS_ERRORS   "Treat compiler warnings as errors"          OFF)
 option(HS_BUILD_LEGACY         "Build the original Windows server (legacy/)" ON)
 option(HS_BUILD_FUZZERS        "Build libFuzzer targets (Clang only)"        OFF)
 option(HS_BUILD_EXAMPLES       "Build the example programs"                  ON)
+option(HS_ENABLE_TLS           "Build HTTPS support (needs OpenSSL 3)"       ON)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
@@ -38,6 +39,22 @@ endif()
 message(STATUS "hs networking backend: ${HS_NETWORKING_BACKEND}")
 
 # ---- Library ---------------------------------------------------------------
+# ---- TLS -------------------------------------------------------------------
+set(HS_HAS_TLS FALSE)
+if(HS_ENABLE_TLS AND NOT HS_NETWORKING_BACKEND STREQUAL "none")
+    find_package(Threads REQUIRED)  # a static OpenSSL links against Threads::Threads
+    if(OPENSSL_USE_STATIC_LIBS AND NOT WIN32)
+        find_package(ZLIB QUIET)  # FindOpenSSL references ZLIB::ZLIB for static builds
+    endif()
+    find_package(OpenSSL 3.0)
+    if(OpenSSL_FOUND)
+        set(HS_HAS_TLS TRUE)
+        message(STATUS "TLS: OpenSSL ${OPENSSL_VERSION}")
+    else()
+        message(WARNING "OpenSSL 3 not found: building without TLS (HS_ENABLE_TLS=OFF to silence)")
+    endif()
+endif()
+
 add_subdirectory(src)
 
 # ---- Legacy server ---------------------------------------------------------

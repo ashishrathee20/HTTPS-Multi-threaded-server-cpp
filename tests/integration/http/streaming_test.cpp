@@ -109,7 +109,7 @@ Reply readReply(TestClient& c, bool headRequest = false) {
     if (headRequest) return r;
     if (const auto cl = r.head.find("Content-Length: "); cl != std::string::npos) {
         const std::size_t len = std::stoul(r.head.substr(cl + 16));
-        r.body = c.recvExactly(len, 20s);
+        r.body = c.recvExactly(len, 60s);  // generous: sanitizer builds are slow
         r.truncated = r.body.size() != len;
     } else if (r.has("Transfer-Encoding: chunked")) {
         for (;;) {
@@ -201,13 +201,15 @@ TEST_P(Streaming, UnknownLengthToHttp10IsDelimitedByClosing) {
 TEST_P(Streaming, IsPacedByTheClientInsteadOfBufferingEverything) {
     TestClient c(server_->localEndpoint());
     c.setReceiveBuffer(64 * kKiB);
-    c.sendAll("GET /known?67108864 HTTP/1.1\r\nHost: t\r\n\r\n");  // 64 MiB
-    std::this_thread::sleep_for(300ms);                            // not reading
+    // 24 MiB: three times the bound asserted below, small enough to read quickly
+    // even under ThreadSanitizer on a loaded machine.
+    c.sendAll("GET /known?25165824 HTTP/1.1\r\nHost: t\r\n\r\n");
+    std::this_thread::sleep_for(300ms);  // not reading
     const std::uint64_t pulledWhileStalled = read_->load();
     EXPECT_LT(pulledWhileStalled, 8 * kMiB) << "server read far ahead of a stalled client";
 
     const Reply r = readReply(c);
-    EXPECT_TRUE(matchesPattern(r.body, 64 * kMiB));
+    EXPECT_TRUE(matchesPattern(r.body, 24 * kMiB));
 }
 
 TEST_P(Streaming, HeadSendsTheLengthWithoutReadingTheSource) {

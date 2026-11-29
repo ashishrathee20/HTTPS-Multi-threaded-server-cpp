@@ -32,7 +32,7 @@ ctest --preset debug          # run the tests
 | `asan-ubsan` | AddressSanitizer + UndefinedBehaviorSanitizer |
 | `tsan` | ThreadSanitizer (for concurrency work) |
 | `msvc` | Windows, Visual Studio 2022 (also builds `legacy_server`) |
-| `mingw-cross` | Cross-compile for Windows from Linux. Under WSL, `ctest --preset mingw-cross` runs the tests natively on the Windows host. Needs `sudo apt install g++-mingw-w64-x86-64-posix`. |
+| `mingw-cross` | Cross-compile for Windows from Linux. Under WSL, `ctest --preset mingw-cross` runs the tests natively on the Windows host. Needs `sudo apt install g++-mingw-w64-x86-64-posix`; for HTTPS, an OpenSSL 3 build for MinGW in `~/opt/openssl-mingw` (otherwise TLS is left out). |
 
 Networking backends: **epoll** on Linux, **WSAPoll** on Windows. Other platforms build the utilities only.
 
@@ -57,6 +57,15 @@ curl -i http://127.0.0.1:8080/api/users/42      # route parameter, JSON
 curl -i -X DELETE http://127.0.0.1:8080/hello   # 405 with Allow
 curl -i http://127.0.0.1:8080/static/           # files from ./public (ETag, Range, 304)
 curl -i --data-binary 'some bytes' http://127.0.0.1:8080/echo
+kill -INT %1
+```
+
+**HTTPS** (needs OpenSSL 3; on by default when found):
+
+```bash
+scripts/gen-dev-cert.sh                                   # self-signed cert.pem / key.pem for localhost
+./build/debug/examples/http_hello 8443 0 - cert.pem key.pem &
+curl --cacert cert.pem https://localhost:8443/hello       # verified TLS 1.3
 kill -INT %1
 ```
 

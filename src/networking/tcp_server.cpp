@@ -198,13 +198,24 @@ void TcpServer::onAcceptable() {
 
 // Runs on `worker`'s loop.
 void TcpServer::adopt(Worker& worker, Socket socket, const Endpoint& peer) {
+    std::unique_ptr<StreamTransform> transform;
+    if (options_.transform) {
+        try {
+            transform = options_.transform();
+        } catch (const std::exception& e) {
+            std::cerr << "[tcp_server] cannot create transform: " << e.what() << '\n';
+            active_.fetch_sub(1);
+            return;  // `socket` closes here
+        }
+    }
     const Connection::Id id = nextConnectionId_.fetch_add(1, std::memory_order_relaxed);
-    auto conn =
-        std::make_shared<Connection>(worker.loop, std::move(socket), id, peer, options_.connection,
-                                     handler_, [this, &worker](const ConnectionPtr& closed) {
-                                         worker.connections.erase(closed->id());
-                                         active_.fetch_sub(1);
-                                     });
+    auto conn = std::make_shared<Connection>(
+        worker.loop, std::move(socket), id, peer, options_.connection, handler_,
+        [this, &worker](const ConnectionPtr& closed) {
+            worker.connections.erase(closed->id());
+            active_.fetch_sub(1);
+        },
+        std::move(transform));
     worker.connections.emplace(id, conn);
     conn->start();
 }

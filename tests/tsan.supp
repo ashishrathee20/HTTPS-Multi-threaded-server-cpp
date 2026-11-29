@@ -1,0 +1,17 @@
+# ThreadSanitizer suppressions, used by the `tsan` test preset.
+#
+# libcrypto: the system OpenSSL is not built with -fsanitize=thread, so TSan cannot
+# see the atomics behind OpenSSL 3's lock-free internal caches and reports their
+# (correctly synchronized) accesses as races, e.g. memcmp/memcpy inside libcrypto
+# from two I/O threads each running its own TLS session.
+#
+# Checked, not assumed: with OpenSSL 3.5.5 rebuilt with -fsanitize=thread and linked
+# statically (see docs/ROADMAP.md, Phase 8), Https.ManyConcurrentClients ran 24 times
+# in parallel plus the whole TLS suite 5 times with zero reports.
+#
+# Only reports that originate inside libcrypto/libssl are suppressed. A race in this
+# project's code is still reported, even when OpenSSL is on the stack below it.
+called_from_lib:libcrypto.so.3
+called_from_lib:libssl.so.3
+race_top:libcrypto.so.3
+race_top:libssl.so.3

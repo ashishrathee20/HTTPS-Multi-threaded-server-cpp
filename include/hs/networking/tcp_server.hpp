@@ -35,6 +35,8 @@ struct TcpServerOptions {
     /// Connections beyond this are accepted and closed immediately.
     std::size_t maxConnections = 10'000;
     ConnectionLimits connection;
+    /// Optional per-connection transform (TLS). Null: plain TCP.
+    TransformFactory transform;
 };
 
 class TcpServer {

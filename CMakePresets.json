@@ -53,7 +53,7 @@
       "displayName": "Cross-compile for Windows (MinGW-w64) — tests run on the host via WSL interop",
       "inherits": "base",
       "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-w64-x86_64.cmake",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "HS_BUILD_LEGACY": "OFF" },
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "HS_BUILD_LEGACY": "OFF", "OPENSSL_USE_STATIC_LIBS": "ON" },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
     }
   ],
@@ -75,7 +75,10 @@
     { "name": "debug", "inherits": "base", "configurePreset": "debug" },
     { "name": "release", "inherits": "base", "configurePreset": "release" },
     { "name": "asan-ubsan", "inherits": "base", "configurePreset": "asan-ubsan" },
-    { "name": "tsan", "inherits": "base", "configurePreset": "tsan" },
+    {
+      "name": "tsan", "inherits": "base", "configurePreset": "tsan",
+      "environment": { "TSAN_OPTIONS": "suppressions=${sourceDir}/tests/tsan.supp halt_on_error=1" }
+    },
     { "name": "msvc", "inherits": "base", "configurePreset": "msvc", "configuration": "Debug" },
     { "name": "mingw-cross", "inherits": "base", "configurePreset": "mingw-cross" }
   ]
