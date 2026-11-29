@@ -164,10 +164,15 @@ Verified: 347 tests (15 new) across the Linux matrix and natively on Windows; cl
 - ☑ Mutation-checked: limiter never refusing, per-address cap off, slots never released, mapped addresses not normalized, login throttle removed, success not clearing the account budget, newcomers refused when full: each caught.
 - Not done: trusted-proxy configuration (honoring `X-Forwarded-For` only from listed proxies), and distributed rate limiting across several server processes. Both matter only behind a load balancer.
 
-## Phase 10: Cache ☐
+## Phase 10: Cache ☑ (Linux + Windows)
 
-- ☐ Sharded `LruCache` with TTL, byte budget, invalidation on mtime change, hit/miss counters
-- ☐ Used for small static files. Turned on only if Phase 13 benchmarks show a win.
+Verified: 359 tests (12 new) across the Linux matrix and natively on Windows; clang-tidy 0 findings.
+
+- ☑ `cache::LruCache<K, V>` (header-only): sharded (independent locks), least-recently-used eviction bounded by **bytes** rather than entry count, optional TTL, hit / miss / eviction / expiration counters, injectable clock. An entry larger than a shard's budget is refused instead of flushing everything. O(1) get / put / evict (list + hash index).
+- ☑ Opt-in small-file cache in `staticFiles` (`options.cache = makeFileCache()`, files up to 64 KiB by default): every hit is checked against the file's current size and modification time, so an edited file is never served stale; a file that changes while being read is neither cached nor served from memory. Hits stream from a shared buffer (no per-request copy); ranges, HEAD, ETag and 304 behave exactly as without the cache.
+- ☑ Tests: eviction order, byte budget, oversized entries, replacement, TTL expiry, counters, concurrent readers/writers under TSan; static files: hit after the first request, an edited file of the *same size* (only the timestamp differs) served fresh, ranges and 304 from the cache, the size limit.
+- ☑ Mutation-checked: serving a hit without the freshness check, evicting the most recent entry, not releasing bytes, ignoring the TTL, flushing the shard for an oversized entry, never consulting the cache: each caught.
+- **Off by default.** The roadmap's rule stands: it is switched on only if the Phase 13 benchmarks show a win. The OS page cache already keeps hot files in memory, so the gain may be small.
 
 ## Phase 11: Monitoring ☐
 

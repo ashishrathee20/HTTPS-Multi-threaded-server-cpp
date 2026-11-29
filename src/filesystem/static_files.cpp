@@ -6,7 +6,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -45,6 +48,49 @@ std::size_t FileSource::read(std::span<char> out) {
 // ---- handler -------------------------------------------------------------------------------
 
 namespace {
+
+// Streams a slice of a shared in-memory buffer (a cached file); no copy per request.
+class SharedStringSource : public http::BodySource {
+public:
+    SharedStringSource(std::shared_ptr<const std::string> data, std::uint64_t offset,
+                       std::uint64_t length)
+        : data_(std::move(data)), pos_(offset), end_(offset + length), length_(length) {}
+    [[nodiscard]] std::optional<std::uint64_t> size() const override { return length_; }
+    std::size_t read(std::span<char> out) override {
+        const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(out.size(), end_ - pos_));
+        std::copy_n(data_->data() + pos_, n, out.data());
+        pos_ += n;
+        return n;
+    }
+
+private:
+    std::shared_ptr<const std::string> data_;
+    std::uint64_t pos_;
+    std::uint64_t end_;
+    std::uint64_t length_;
+};
+
+// The file's bytes from the cache if they're still current, otherwise read now and
+// cached. nullptr: don't serve from memory (file changed while reading, read error).
+std::shared_ptr<const std::string> cachedContent(FileCache& cache, const fs::path& path,
+                                                 std::uint64_t size, fs::file_time_type mtime) {
+    const std::string key = security::utf8FromPath(path);
+    if (const auto hit = cache.get(key);
+        hit && hit->mtime == mtime && hit->content->size() == size) {
+        return hit->content;
+    }
+    std::ifstream in(path, std::ios::binary);
+    auto content = std::make_shared<std::string>(static_cast<std::size_t>(size), '\0');
+    in.read(content->data(), static_cast<std::streamsize>(size));
+    if (!in || in.gcount() != static_cast<std::streamsize>(size) ||
+        in.peek() != std::ifstream::traits_type::eof()) {
+        cache.erase(key);  // the file is changing under us: don't keep or serve a mix
+        return nullptr;
+    }
+    std::shared_ptr<const std::string> frozen = std::move(content);
+    cache.put(key, CachedFile{frozen, mtime});
+    return frozen;
+}
 
 Response textResponse(StatusCode status, std::string_view text) {
     return Response(status, std::string(text) + "\n", "text/plain; charset=utf-8");
@@ -120,6 +166,13 @@ void serveFile(const Request& req, Response& res, const fs::path& path,
                                            std::to_string(size));
     }
     try {
+        if (options.cache && size <= options.maxCachedFileBytes) {
+            if (auto content = cachedContent(*options.cache, path, size, ftime)) {
+                res.setBodySource(
+                    std::make_shared<SharedStringSource>(std::move(content), offset, length));
+                return;
+            }
+        }
         res.setBodySource(std::make_shared<FileSource>(path, offset, length));
     } catch (const std::runtime_error&) {
         res = textResponse(StatusCode::Forbidden, "cannot read file");
@@ -170,6 +223,12 @@ void serveListing(const Request& req, Response& res, const fs::path& dir,
 }
 
 }  // namespace
+
+std::shared_ptr<FileCache> makeFileCache(cache::CacheOptions options) {
+    return std::make_shared<FileCache>(options, [](const std::string& key, const CachedFile& f) {
+        return key.size() + f.content->size() + 128;  // 128: rough per-entry bookkeeping
+    });
+}
 
 routing::Handler staticFiles(StaticFilesOptions options) {
     auto guard = std::make_shared<const security::PathGuard>(

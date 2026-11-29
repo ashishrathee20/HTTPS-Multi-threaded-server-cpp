@@ -1,11 +1,13 @@
 #pragma once
 
+#include "hs/cache/lru_cache.hpp"
 #include "hs/http/response.hpp"
 #include "hs/routing/router.hpp"
 
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 
 namespace hs::filesystem {
@@ -26,6 +28,16 @@ private:
     std::uint64_t remaining_;
 };
 
+// A cached small file: its bytes and the modification time they were read at.
+struct CachedFile {
+    std::shared_ptr<const std::string> content;
+    std::filesystem::file_time_type mtime{};
+};
+using FileCache = cache::LruCache<std::string, CachedFile>;  // key: canonical path (UTF-8)
+
+/// A FileCache whose budget counts file bytes (plus a small per-entry overhead).
+[[nodiscard]] std::shared_ptr<FileCache> makeFileCache(cache::CacheOptions options = {});
+
 struct StaticFilesOptions {
     std::filesystem::path root{};
     std::string paramName = "path";        // router wildcard holding the relative path
@@ -34,6 +46,11 @@ struct StaticFilesOptions {
     bool allowDotfiles = false;
     bool followSymlinks = false;            // if true, targets must still be inside root
     std::string cacheControl = "no-cache";  // "revalidate every time" (cheap with ETags)
+    /// Optional in-memory cache for small files; off (null) by default. Every hit is
+    /// checked against the file's current size and modification time, so an edited
+    /// file is never served stale. Whether it pays off is measured in Phase 13.
+    std::shared_ptr<FileCache> cache{};
+    std::size_t maxCachedFileBytes = std::size_t{64} * 1024;
 };
 
 /// A handler serving files under `options.root`, for a route like

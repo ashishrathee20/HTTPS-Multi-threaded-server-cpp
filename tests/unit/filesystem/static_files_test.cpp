@@ -170,6 +170,52 @@ TEST_F(StaticFilesTest, RefusedAndMissingPathsAreIndistinguishable404s) {
     }
 }
 
+// ---- optional in-memory cache --------------------------------------------------------
+
+TEST_F(StaticFilesTest, ASmallFileIsServedFromMemoryAfterTheFirstRequest) {
+    const auto cache = makeFileCache();
+    StaticFilesOptions opts;
+    opts.cache = cache;
+    EXPECT_EQ(drain(get("/d", "data.txt", {}, Method::Get, opts)), "0123456789");
+    EXPECT_EQ(cache->stats().entries, 1U);
+    EXPECT_EQ(drain(get("/d", "data.txt", {}, Method::Get, opts)), "0123456789");
+    EXPECT_EQ(cache->stats().hits, 1U);
+}
+
+TEST_F(StaticFilesTest, AnEditedFileIsNeverServedStale) {
+    const auto cache = makeFileCache();
+    StaticFilesOptions opts;
+    opts.cache = cache;
+    EXPECT_EQ(drain(get("/d", "data.txt", {}, Method::Get, opts)), "0123456789");
+    // Same size, so only the modification time can tell. Set it explicitly rather than
+    // relying on the filesystem's timestamp resolution.
+    const auto path = dir_.write("data.txt", "ABCDEFGHIJ");
+    std::filesystem::last_write_time(
+        path, std::filesystem::last_write_time(path) + std::chrono::seconds(5));
+    EXPECT_EQ(drain(get("/d", "data.txt", {}, Method::Get, opts)), "ABCDEFGHIJ");
+}
+
+TEST_F(StaticFilesTest, RangesAndValidatorsWorkFromTheCache) {
+    StaticFilesOptions opts;
+    opts.cache = makeFileCache();
+    (void)drain(get("/d", "data.txt", {}, Method::Get, opts));  // warm
+    const Response part = get("/d", "data.txt", {{"Range", "bytes=2-5"}}, Method::Get, opts);
+    EXPECT_EQ(http::toInt(part.status()), 206);
+    EXPECT_EQ(drain(part), "2345");
+    const std::string etag(part.headers().get("etag").value_or(""));
+    EXPECT_EQ(
+        http::toInt(get("/d", "data.txt", {{"If-None-Match", etag}}, Method::Get, opts).status()),
+        304);
+}
+
+TEST_F(StaticFilesTest, FilesAboveTheSizeLimitBypassTheCache) {
+    StaticFilesOptions opts;
+    opts.cache = makeFileCache();
+    opts.maxCachedFileBytes = 4;
+    EXPECT_EQ(drain(get("/d", "data.txt", {}, Method::Get, opts)), "0123456789");
+    EXPECT_EQ(opts.cache->stats().entries, 0U);
+}
+
 TEST(StaticFiles, RootMustExist) {
     EXPECT_THROW((void)staticFiles({.root = "/definitely/not/a/real/dir"}), std::invalid_argument);
 }

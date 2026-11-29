@@ -52,6 +52,7 @@ set(UNIT_SOURCES
     unit/utils/json_value_test.cpp
     unit/http/static_support_test.cpp
     unit/security/rate_limiter_test.cpp
+    unit/cache/lru_cache_test.cpp
     unit/security/path_guard_test.cpp
     unit/filesystem/static_files_test.cpp)
 if(HAS_NETWORKING)
