@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "test_client.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -90,22 +91,47 @@ TEST(EventLoop, DispatchRunsInlineOnLoopThread) {
     EXPECT_TRUE(inline_);
 }
 
+// Timers registered out of order must fire in deadline order. Each deadline is
+// bracketed by the clock just before and just after its runAfter() call, because
+// registration itself can take a while (under Valgrind, tens of milliseconds), which
+// moves the deadlines. Whenever one deadline is certainly earlier than another, that
+// timer must fire first. On a normal machine this means exactly 1, 2, 3.
 TEST(EventLoop, TimersFireInDeadlineOrder) {
+    using Clock = std::chrono::steady_clock;
+    struct Registered {
+        int id;
+        Clock::time_point earliest;  // deadline is in [earliest, latest]
+        Clock::time_point latest;
+    };
     LoopThread t;
-    std::promise<std::vector<int>> done;
+    std::promise<void> done;
     auto fired = std::make_shared<std::vector<int>>();
+    std::vector<Registered> timers;
     t.sync([&] {
-        t.loop.runAfter(60ms, [&, fired] {
-            fired->push_back(3);
-            done.set_value(*fired);
-        });
-        t.loop.runAfter(20ms, [fired] { fired->push_back(1); });
-        t.loop.runAfter(40ms, [fired] { fired->push_back(2); });
+        const auto add = [&](std::chrono::milliseconds delay, int id) {
+            const auto before = Clock::now();
+            t.loop.runAfter(delay, [&done, fired, id] {
+                fired->push_back(id);
+                if (fired->size() == 3) done.set_value();
+            });
+            timers.push_back({id, before + delay, Clock::now() + delay});
+        };
+        add(60ms, 3);
+        add(20ms, 1);
+        add(40ms, 2);
         return 0;
     });
-    auto future = done.get_future();
-    ASSERT_EQ(future.wait_for(2s), std::future_status::ready);
-    EXPECT_EQ(future.get(), (std::vector<int>{1, 2, 3}));
+    ASSERT_EQ(done.get_future().wait_for(5s), std::future_status::ready);
+    ASSERT_EQ(fired->size(), 3U);
+    const auto position = [&](int id) { return std::ranges::find(*fired, id) - fired->begin(); };
+    for (const Registered& a : timers) {
+        for (const Registered& b : timers) {
+            if (a.latest < b.earliest) {
+                EXPECT_LT(position(a.id), position(b.id))
+                    << "timer " << a.id << " was due before timer " << b.id;
+            }
+        }
+    }
 }
 
 TEST(EventLoop, TimerDoesNotFireEarly) {

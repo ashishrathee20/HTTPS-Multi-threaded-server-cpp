@@ -128,7 +128,10 @@ std::optional<std::chrono::sys_seconds> parseHttpDate(std::string_view s) {
     static constexpr std::array<std::string_view, 12> kMonths = {
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     if (std::ranges::find(kDays, s.substr(0, 3)) == kDays.end()) return std::nullopt;
-    const auto* const monthIt = std::ranges::find(kMonths, s.substr(8, 3));
+    // An iterator, not `auto*`: std::array iterators are plain pointers in libstdc++ and
+    // libc++ but a class in MSVC's library, so `auto*` doesn't compile there.
+    const auto monthIt =  // NOLINT(readability-qualified-auto): see above
+        std::ranges::find(kMonths, s.substr(8, 3));
     if (monthIt == kMonths.end()) return std::nullopt;
 
     int dayNum = 0;

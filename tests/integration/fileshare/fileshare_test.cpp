@@ -163,8 +163,12 @@ protected:
     }
 
     [[nodiscard]] std::string readFile(const std::filesystem::path& p) const {
-        std::ifstream in(dir_.path() / p);
-        return {std::istreambuf_iterator<char>(in), {}};
+        // Not std::string(istreambuf_iterator...): GCC 13 at -O3 reports a false
+        // -Wnull-dereference inside libstdc++ for that pattern.
+        const std::ifstream in(dir_.path() / p);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
     }
 
     // NOLINTBEGIN(cppcoreguidelines-non-private-member-variables-in-classes): gtest fixture
