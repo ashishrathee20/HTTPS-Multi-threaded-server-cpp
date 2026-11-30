@@ -109,6 +109,18 @@ scripts/gen-dev-cert.sh      # writes ./cert.pem and ./key.pem
 
 ---
 
+## Running hs_server
+
+`hs_server` is the packaged binary: a static-file server over HTTP or HTTPS built on this engine.
+
+```bash
+cmake --preset release && cmake --build --preset release
+./build/release/apps/hs_server --root ./public                      # http://localhost:8080
+./build/release/apps/hs_server --config config/server.example.toml --root ./public --check-config
+```
+
+Settings come from a TOML file ([`config/server.example.toml`](config/server.example.toml)) and/or flags. See [docs/CLI.md](docs/CLI.md) for every option.
+
 ## Performance
 
 Measured on a Ryzen 7 5800H under WSL2, server on 4 cores (8 threads), `wrk` over loopback: **535k requests/s** for small responses (nginx 1.28 on the same setup: 518k). At 1024 connections it serves 494k req/s with a p99 of 5.1 ms, where a thread-per-connection design manages 269k req/s with a p99 of 349 ms. Small static files are 2× behind nginx, for measured reasons. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for every number, the method and how to reproduce it.

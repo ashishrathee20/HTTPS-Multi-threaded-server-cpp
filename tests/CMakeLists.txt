@@ -93,6 +93,21 @@ if(HAS_NETWORKING)
         endif()
     endif()
 
+    if(TARGET hs_server_app)
+        hs_add_test(hs_server_tests LABEL integration
+            SOURCES unit/app/config_test.cpp
+                    integration/app/hs_server_test.cpp
+            LIBS hs_test_support hs_server_app)
+        # The example config is embedded at build time (re-run when it changes), so
+        # the test also works where the source tree isn't reachable (Windows .exe).
+        set(example_config ${PROJECT_SOURCE_DIR}/config/server.example.toml)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${example_config})
+        file(READ ${example_config} HS_EXAMPLE_CONFIG)
+        configure_file(support/example_config.hpp.in
+                       ${CMAKE_CURRENT_BINARY_DIR}/generated/example_config.hpp @ONLY)
+        target_include_directories(hs_server_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    endif()
+
     hs_add_test(hs_stress_tests LABEL stress
         SOURCES stress/tcp_server_stress_test.cpp
                 stress/thread_pool_stress_test.cpp

@@ -224,11 +224,29 @@ Verified: 387 tests (13 new) across the Linux matrix and natively on Windows; cl
   - one `stat` per static request instead of four
   - per-thread counter cells: metrics cost 11% at 535k req/s, counters slow ~100× under 8-thread contention
 
-## Phase 14: Packaging ☐
+## Phase 14: Packaging
 
-- ☐ Multi-stage Dockerfile (non-root, distroless or slim runtime)
-- ☐ `config/server.example.toml` and a CLI reference
-- ☐ Release workflow
+### 14a: the `hs_server` binary ☑ (Linux + Windows)
+
+- ☑ `hs_server` (`apps/hs_server/`): serves a directory over HTTP or HTTPS. It is assembled from the tested pieces: static files, TLS, request IDs, access log, security headers, optional rate limiting, metrics and file cache, and a `/healthz` endpoint.
+- ☑ Configuration: built-in defaults, then a TOML file (toml++ 3.4.0, pinned), then command-line flags.
+  - Unknown sections or keys, wrong types and out-of-range values are errors that give the file, line and column.
+  - Cross-checks: the root exists, the TLS files are readable, HSTS requires TLS, and so on.
+  - `--check-config` validates and prints the effective settings.
+  - Exit codes: 0 = OK, 1 = runtime error, 2 = bad configuration.
+- ☑ Secure defaults: metrics off; dotfiles, symlinks and traversal refused; security headers and request IDs always on.
+- ☑ Graceful `SIGTERM`/`SIGINT` with a configurable drain period.
+- ☑ [`config/server.example.toml`](../config/server.example.toml): every key with its default. A test checks that the example's values equal the defaults in the code.
+- ☑ [CLI.md](CLI.md): the reference for flags, keys and operations.
+- ☑ `cmake --install`: the binary, the example config and the docs. Nothing from third-party dependencies is installed.
+- ☑ 24 tests: config parsing, errors, CLI precedence, validation, and the real `ServerApp` over sockets (plain and HTTPS).
+- ☑ Mutation-checked: 9/9 caught, including unknown keys ignored, a default drifting from the example, metrics on by default, dotfiles served, TLS or rate limit ignored, and flags applied in the wrong order.
+
+### 14b: images and releases ☐
+
+- ☐ Multi-stage Dockerfile (non-root, slim runtime, `HEALTHCHECK`)
+- ☐ CPack `.tar.gz` and `.deb`
+- ☐ Release workflow (tagged builds, artifacts, image)
 
 ## Phase 15: Examples ☐
 

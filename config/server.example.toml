@@ -1,0 +1,56 @@
+# hs_server configuration. Every key is optional except static.root; the values
+# below are the defaults. Unknown sections or keys are errors, so a typo fails at
+# startup instead of being silently ignored.
+#
+#   hs_server --config server.toml                 # run
+#   hs_server --config server.toml --check-config  # validate and print, then exit
+#
+# Command-line flags override this file (hs_server --help).
+
+[server]
+listen = "0.0.0.0:8080"        # host:port; IPv6 as "[::]:8080"
+io_threads = 0                 # event-loop threads; 0 = one per CPU core
+worker_threads = 0             # 0 = handlers run on the I/O threads (best for static files)
+max_connections = 10000        # beyond this, new connections are closed at accept
+max_connections_per_ip = 0     # 0 = no per-address cap (behind a proxy, all clients share one)
+idle_timeout_seconds = 60      # close keep-alive connections idle this long; 0 = never
+header_timeout_seconds = 10    # a request's headers must arrive within this (slowloris)
+body_timeout_seconds = 30      # and its body within this
+max_body_bytes = 1048576       # larger request bodies get 413
+shutdown_grace_seconds = 10    # on SIGTERM/SIGINT, let in-flight responses finish
+
+[tls]
+enabled = false
+certificate = "/etc/hs-server/tls/fullchain.pem"   # PEM chain, leaf first
+private_key = "/etc/hs-server/tls/privkey.pem"     # PEM, unencrypted; keep it private
+require_tls13 = false          # false: TLS 1.2 and 1.3
+
+[static]
+root = "/srv/www"              # required: the directory to serve
+mount = "/"                    # URL prefix, e.g. "/files"
+index = "index.html"           # served for directory URLs; "" for none
+directory_listing = false      # list directories without an index file
+cache_control = "no-cache"     # revalidate every time (cheap: ETag / Last-Modified)
+cache = false                  # keep small files in memory (measured: +18-20% for small files)
+cache_max_bytes = 67108864     # memory budget for the cache
+cache_max_file_bytes = 65536   # larger files are always read from disk
+
+[rate_limit]
+enabled = false                # per client address, 429 + Retry-After when over
+requests_per_second = 50       # sustained rate
+burst = 100                    # requests allowed at once
+
+[metrics]
+enabled = false                # Prometheus text format; reveals traffic and load, so
+path = "/metrics"              # expose it only on a trusted network
+
+[health]
+path = "/healthz"              # 200 "ok" for load balancers and probes; "" to disable
+
+[log]
+access_log = true              # one logfmt line per request to stderr (no query strings)
+level = "info"                 # debug, info, warn or error
+
+[headers]
+hsts_max_age_seconds = 0       # Strict-Transport-Security; needs TLS. e.g. 31536000
+content_security_policy = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"

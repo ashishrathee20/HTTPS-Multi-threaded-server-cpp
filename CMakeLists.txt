@@ -21,6 +21,7 @@ option(HS_BUILD_FUZZERS        "Build libFuzzer targets (Clang only)"        OFF
 option(HS_BUILD_EXAMPLES       "Build the example programs"                  ON)
 option(HS_ENABLE_TLS           "Build HTTPS support (needs OpenSSL 3)"       ON)
 option(HS_BUILD_BENCHMARKS     "Build benchmarks (use the bench preset)"     OFF)
+option(HS_BUILD_SERVER         "Build hs_server, the packaged binary"        ON)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
@@ -79,6 +80,11 @@ endif()
 # ---- Examples --------------------------------------------------------------
 if(HS_BUILD_EXAMPLES AND NOT HS_NETWORKING_BACKEND STREQUAL "none")
     add_subdirectory(examples)
+endif()
+
+# ---- hs_server (the shipped binary) ------------------------------------------
+if(HS_BUILD_SERVER AND NOT HS_NETWORKING_BACKEND STREQUAL "none")
+    add_subdirectory(apps)
 endif()
 
 # ---- Tests -----------------------------------------------------------------
