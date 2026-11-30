@@ -1,15 +1,217 @@
 # Architecture
 
-This document has two parts:
+How the server is built and why. This describes the code as it is.
+- [Deviations from the original plan](#deviations-from-the-original-plan) lists every place the result differs from the design drawn up before it was written.
+- [The appendix](#appendix-the-original-server-audited-2026-11-29) keeps the audit of the original Windows server the project started from.
 
-1. **Current architecture.** What the code in this repository does today, as audited on 2026-11-29.
-2. **Target architecture.** The design the project is moving toward, and why each major decision was made.
+## Overview
 
-The [roadmap](ROADMAP.md) describes how we get from one to the other. The [security audit](SECURITY.md) lists every vulnerability found.
+```
+                      ┌─────────────── I/O threads (N event loops; default: one per core) ───────────────┐
+ clients ──TCP──▶     │ TcpServer: accept on loop 0 → hand each connection to a loop (round robin)        │
+                      │   per-IP cap, max connections, fd-exhaustion shedding                             │
+                      │ Connection (owned by exactly one loop):                                           │
+                      │   socket ⇄ [StreamTransform: TLS via OpenSSL memory BIOs] ⇄ input/output buffers  │
+                      │   non-blocking read/write, output cap pauses reading, idle/handshake timeouts     │
+                      │ HttpServer: incremental Parser → one request at a time per connection            │
+                      │   header/body timeouts (408), 100-continue, keep-alive, pipelining in order       │
+                      └───────────────┬─────────────────────────────────────────────▲─────────────────────┘
+                                      │ workers = 0: run the handler right here      │ response posted back
+                                      │ workers > 0: submit to the pool ────────┐    │ (loop.post + wakeup)
+                                      ▼                                        ▼    │
+                      ┌──────── handler chain ─────────┐        ┌──── ThreadPool (M threads) ────┐
+                      │ Router: middleware → trie      │        │ BoundedQueue; full → 503 +     │
+                      │ match → handler(req, res)      │        │ Retry-After, answered by loop  │
+                      └────────────────────────────────┘        └────────────────────────────────┘
+                      Response: string body, or a BodySource streamed by the loop ≤ 256 KiB ahead of the client
+```
+
+The library is layered bottom-up. Each layer only knows the ones below it:
+
+| Layer | Headers (`include/hs/`) | Role |
+|---|---|---|
+| utilities | `utils/strings`, `utils/json`, `utils/json_value` | Case-insensitive helpers, percent-decoding, a JSON writer that escapes for HTML contexts, a strict JSON reader |
+| concurrency | `concurrency/bounded_queue`, `thread_pool` | MPMC queue with a hard bound, a fixed pool that reports when it's full |
+| networking | `networking/socket`, `event_loop`, `connection`, `tcp_server`, `stream_transform`, `endpoint` | RAII sockets, reactor loops (epoll / WSAPoll), connections with backpressure, the accept path |
+| HTTP | `http/parser`, `request`, `response`, `headers`, `status`, `server`, `static_support` | Strict incremental parser, serializer, the HTTP/1.1 connection state machine, ETag/Range/date helpers |
+| routing | `routing/router` | Segment trie with `:param` and `*wildcard`, middleware chain, automatic 404/405/HEAD/OPTIONS |
+| features | `middleware/middleware`, `filesystem/static_files`, `security/*`, `cache/lru_cache`, `monitoring/*`, `client/https_client` | Security headers, CORS, rate limiting, request IDs, access logs, metrics; static files with a 3-layer path guard; TLS; password hashing; a sharded LRU cache; an HTTPS client |
+| applications | `apps/hs_server`, `examples/*` | The packaged server and the examples, built only on the public headers |
+
+Platform code lives only in `src/networking/platform/`:
+- **Linux:** `epoll_poller.cpp` (level-triggered epoll, with an `eventfd` for wakeups) and `socket_posix.cpp`
+- **Windows:** `wsapoll_poller.cpp` (WSAPoll, with a self-connected UDP socket for wakeups) and `socket_win32.cpp`
+
+Everything above them is shared.
+
+## A request's path
+
+1. **Accept.** Loop 0 accepts in a bounded batch per readiness event. Each new connection is refused if it would exceed `maxConnections` or the per-address cap. On `EMFILE`/`ENFILE`, the server sheds a connection using a reserve descriptor instead of spinning. The socket gets `TCP_NODELAY` and is posted to its owner loop.
+2. **Read.** On readiness, the `Connection` reads up to `readChunkSize` at a time into a per-thread scratch buffer and appends only what arrived. With TLS, ciphertext goes into the transform's memory BIO and plaintext comes out; handshake records go straight back to the socket.
+3. **Parse.** `HttpServer` feeds the input to the connection's `Parser`, which consumes only complete lines and keeps partial input for the next read. A framing error is answered (400/413/414/431/501/505) and the connection closes after the response.
+4. **Dispatch.** Reading pauses while a request is with the handler, so later pipelined requests wait in the buffer, and responses can't be reordered or piled up.
+   - With `workers = 0`, the handler runs on the loop thread.
+   - With a pool, the request moves to a worker. If the queue is full, the loop answers 503 itself.
+5. **Handle.** `Router::handle` runs the middleware chain, then the matched handler; each middleware calls `next()` at most once. A handler that throws becomes a 500 with no exception text sent.
+6. **Respond.** The response is serialized with `Date` (cached per second per thread), framing headers and `Connection`. A string body goes out with the headers. A `BodySource` is pumped by the loop in steps of up to 64 KiB, never more than 256 KiB ahead of what the client has taken.
+7. **Next.** On keep-alive, the connection resumes reading and handles the next buffered request. Otherwise it closes after flushing, lingering briefly so the client reads the response before seeing a reset.
+
+## Threading and ownership rules
+
+- **Each connection belongs to exactly one loop thread.** All of its state is touched only there, so connection code needs no locks. Other threads reach a connection only through `EventLoop::post()`, which queues a task and wakes the loop.
+- **Workers never touch connections.** A worker gets the request by value, builds a `Response`, and posts it back. The posted task holds a `weak_ptr` to the connection: if the client left meanwhile, the response is dropped.
+- **Shared structures lock internally,** with narrow scopes:
+  - the thread pool's queue
+  - the rate limiter (16 shards)
+  - the LRU cache (16 shards)
+  - the metrics registry (only to create a new label combination; updates are atomic)
+  - the logger (a bounded queue to one writer thread; it drops and counts lines rather than blocking)
+- **Lifetimes are explicit.** The router must outlive the server whose handler points into it, and the examples and `hs_server` declare things in that order. `HttpServer::stop()` stops accepting, lets in-flight responses finish for a grace period, then closes everything and joins the threads.
+- **Signals:** programs block `SIGINT`/`SIGTERM` before starting any thread and `sigwait` for them in `main`, so no handler code runs in signal context. On Windows the console control handler does the same.
+
+## Bounds: every resource has a limit
+
+| Resource | Limit | When exceeded |
+|---|---|---|
+| Connections | `maxConnections` (10 000), optional per client address | Closed at accept |
+| File descriptors | — | One connection is shed using a reserve descriptor; accepting continues |
+| Request line / headers / header count | 8 KiB / 16 KiB / 100 | 414 / 431 / 431 |
+| Request body | `maxBodySize` (1 MiB) | 413, before reading it |
+| Time to send headers / body | 10 s / 30 s | 408 (slowloris defence) |
+| Idle keep-alive connection | 60 s | Closed |
+| TLS handshake | 10 s, absolute | Closed: trickling bytes doesn't extend it |
+| Unconsumed input | 1 MiB | Closed |
+| Pending output | 4 MiB | Reading pauses until it drains to half |
+| Streamed body | 256 KiB ahead of the client | The source isn't read until the client catches up |
+| Worker queue | `workerQueueCapacity` (1024) | 503 + `Retry-After` |
+| Requests per client | Token bucket (optional middleware) | 429 + `Retry-After` |
+| Rate-limiter / cache memory | 100 000 keys / byte budget | Oldest entries evicted |
+| Log lines in flight | 8192 | Dropped and counted, never blocking a request |
+| JSON input | Depth 64, 4 MiB | Parse error |
+
+## TLS: OpenSSL with memory BIOs
+
+OpenSSL never touches the socket. The connection moves ciphertext between the socket and a pair of memory BIOs (`StreamTransform`), and the rest of the stack sees only plaintext.
+
+**Why this design:**
+- one TLS state machine works with any I/O backend, including a future IOCP one
+- it can be tested without sockets
+- the handshake runs inside the event loop with no extra threads
+
+**Configuration:**
+- TLS 1.2 minimum, or 1.3 only
+- AEAD cipher suites
+- no compression or renegotiation, and server cipher preference
+- ALPN `http/1.1`
+- the key is checked against the certificate at startup (`TlsContext::create` throws)
+- on shutdown, clients get `close_notify`
+
+## HTTP/1.1 engine
+
+The parser is a hand-written incremental state machine. It is fuzzed with libFuzzer and was mutation-tested. It rejects the classic request-smuggling ambiguities:
+- `Content-Length` together with `Transfer-Encoding`
+- duplicate or malformed `Content-Length`
+- a `Transfer-Encoding` whose last coding isn't `chunked`
+- `Transfer-Encoding` in HTTP/1.0
+- obs-fold, whitespace before a colon, bare CR or LF
+- non-token field names, control characters in values
+- a missing or repeated `Host`
+
+Trailer fields are syntax-checked and discarded rather than merged into the headers, since merging them is itself a smuggling vector.
+
+HTTP/1.1 is keep-alive by default; HTTP/1.0 is keep-alive only on request. `Expect: 100-continue` gets an interim response before the body is read. HEAD shares the GET handler and has its body suppressed. `OPTIONS *` and per-route `OPTIONS` are answered automatically. Exhaustive RFC 9112 compliance is **not** claimed; [TESTING.md](TESTING.md) and the tests define what is verified.
+
+## Routing and middleware
+
+```cpp
+hs::routing::Router router;
+router.use(hs::middleware::requestId());
+router.use(hs::middleware::securityHeaders());
+router.get("/api/users/:id", [](hs::http::Request& req, hs::http::Response& res) {
+    hs::utils::JsonWriter w;
+    w.beginObject().key("id").value(req.param("id").value_or("")).endObject();
+    res.setJson(w.str());
+});
+router.get("/static/*path", hs::filesystem::staticFiles({.root = "public"}));
+
+hs::http::HttpServerOptions options;
+options.tcp.bind = {"0.0.0.0", 8080};
+hs::http::HttpServer server(options, router.handler());  // router outlives server
+server.start();
+```
+
+- **Matching.** The router is a trie of path segments, each segment percent-decoded on its own, so `%2F` stays inside a parameter. Static segments beat `:param`, which beats `*wildcard`, with backtracking.
+- **Errors.**
+  - a path that matches with the wrong method: 405 with an `Allow` header listing every method any matching pattern accepts
+  - no match: 404
+  - malformed percent-encoding: 400
+- **Middleware** is `void(Request&, Response&, const Next&)`. It can change the request, call `next()`, change the response afterwards, or answer without calling `next()`. There's no inheritance hierarchy.
+- **Built-in middleware:**
+  - security headers: CSP, `nosniff`, framing, Referrer-Policy, optional HSTS
+  - CORS
+  - token-bucket rate limiting
+  - request IDs
+  - an access log (path only, never the query)
+  - HTTP metrics
+
+## Static files
+
+`filesystem::staticFiles` resolves the requested path through **three independent checks**. Any two of them stop every attack in the test corpus, so removing one layer doesn't open a hole. That was verified by removing each layer in turn.
+1. **Lexical:** each segment is refused if it is empty, `.` or `..`, contains a control character (including NUL) or one of `\ : < > " | ? *`, ends in a dot or space, or is a Windows device name (`CON`, `NUL`, ...). Dotfiles are refused unless allowed.
+2. **The real filesystem, one component at a time:** a symlink is refused unless symlinks are allowed.
+3. **The canonical result:** it must stay inside the root, and the real names must pass the same rules. This catches Windows 8.3 short names.
+
+Only regular files are served, so a FIFO can't hang a worker.
+
+Responses carry:
+- `ETag` (size + modification time) and `Last-Modified`
+- conditional requests with RFC precedence: `If-None-Match` over `If-Modified-Since`
+- single byte ranges with `If-Range` (a multi-range request gets the whole file)
+
+Directory listings are HTML-escaped. The optional cache keeps small files in memory and revalidates every hit against the file's current size and modification time, so an edited file is never served stale.
+
+## Observability
+
+- `monitoring::Registry`: counters, gauges, histograms, labelled families and scrape-time callbacks, rendered in the Prometheus text format.
+- `monitoring::Logger`: logfmt with escaping, so data can't forge lines. Secret-looking field names are redacted.
+- `registerServerMetrics()`: connections, rejections, parse errors, timeouts, 503s, worker queue depth and busy workers.
+- The **costs are measured** in [BENCHMARKS.md](BENCHMARKS.md): the metrics middleware costs 11% at 535k req/s, because the shared atomic counters contend.
+
+## The packaged server
+
+`apps/hs_server` composes the pieces above from a TOML configuration with command-line overrides ([CLI.md](CLI.md)). It's assembled in a library (`ServerApp`), so the integration tests run exactly what ships. It's packaged as a container image, a `.deb` and a `.tar.gz`.
+
+## Design decisions, with evidence
+
+| Decision | Why | Evidence |
+|---|---|---|
+| Event loop, with an optional worker pool | Slow clients cost a buffer, not a thread; blocking handlers still have a place to run | At 1024 connections: 494k req/s and p99 5 ms, against 269k req/s and p99 349 ms for thread-per-connection |
+| Handlers on the I/O threads by default | Handing off to a pool costs more than a trivial handler | Plaintext at 8 threads: 535k vs 235k req/s |
+| Memory-BIO TLS | One TLS path for every backend, testable without sockets | 30 TLS tests; TSan-clean with an instrumented OpenSSL |
+| Strict parser, no leniency | Lenient parsers are where smuggling lives | Fuzzed; each rule mutation-checked |
+| Three path-guard layers | Defence in depth for the most attacked code | Any two stop the corpus (removal of each layer was mutation-tested). The cost: small static files are 2× behind nginx |
+| File cache off by default | It gains little because validation still runs | +18–20% for small files only |
+| Bounded everything | Overload must degrade, not exhaust memory | See the table above; each limit has a test |
+
+## Deviations from the original plan
+
+The design was written before the code (Phase 0). Where the result differs, and why:
+
+- **No `Server` facade.** The plan sketched `Server server(config); server.get(...); server.run()`. The built design composes `Router` and `HttpServer` explicitly, which keeps routing testable without sockets and keeps lifetimes visible. `apps/hs_server` provides the configuration-driven facade.
+- **No selectable thread-per-connection mode in the server.** It exists as a separate baseline (`benchmarks/threaded_server.cpp`) using the same parser, router and handlers, which is what the comparison needed.
+- **No IOCP backend.** Windows uses WSAPoll, which costs O(n) per wait. That's fine for hundreds to a few thousand connections. The memory-BIO TLS design keeps IOCP possible.
+- **No `sendfile`/`TransmitFile` yet.** Files are copied through user space, so 1 MiB files are 1.6× behind nginx. Measured, and listed as a follow-up.
+- **Additions not in the plan:**
+  - a strict JSON *reader* (the fileshare app needed one)
+  - an HTTPS client, used by the fileshare app's holiday API and verified against the system trust store
+  - toml++ as a dependency for `hs_server`'s configuration
+- **Handler signature** is `void(Request&, Response&)` rather than taking a `const Request&`, so middleware can annotate requests with parameters and attributes.
 
 ---
 
-## Part 1: Current architecture (as audited)
+## Appendix: the original server (audited 2026-11-29)
+
+The project started as a single-file Windows HTTPS server. This is the audit that motivated the rewrite, unchanged. Every security finding it lists is fixed in the new engine or the ported app; see [SECURITY.md](SECURITY.md).
 
 ### Overview
 
@@ -99,95 +301,3 @@ These are found by reading the code, not by measuring. No benchmarks exist yet.
 - There's dead code: `getClientIP`, `sendStaticFile`, `userFolderName`, and the root `.html` files.
 - The JSON is built by hand with `ostringstream`, and the upstream JSON is parsed by hand with brace counting.
 - The two copies of the URL-decode logic disagree with the spec: they decode `+` as a space inside paths and turn invalid `%XY` into `\0`.
-
----
-
-## Part 2: Target architecture
-
-### Design goals, in priority order
-
-1. **Correct and safe.** Strict HTTP framing, bounded resources, no undefined behavior, no data races.
-2. **Testable.** Every layer can be unit-tested without sockets, and the parser and router are pure.
-3. **Portable.** Linux and Windows code lives only in `networking/platform/*`.
-4. **Fast enough to measure honestly.** Optimizations happen only after the benchmarks exist.
-
-### Concurrency model: event loop + worker pool (reactor)
-
-```
-                 ┌──────────────────────────── I/O threads (N, default = cores, small) ─────────────┐
- listen socket → │ EventLoop: epoll (Linux) / WSAPoll → IOCP later (Windows)                        │
-                 │   accept → Connection { socket, TLS session, read buffer, parser, write queue }  │
-                 │   readable  → TLS decrypt → incremental HttpParser.feed()                        │
-                 │   request complete → submit(job) ─────────────┐                                  │
-                 │   writable  → drain write queue (partial-write safe, TLS encrypt)                │
-                 │   timers    → idle / header / body timeouts                                      │
-                 └───────────────────────────────────────────────┼──────────────────────────────────┘
-                                                                 ▼
-                 ┌──────────────── Worker pool (fixed M, bounded MPMC queue) ──────────────────────┐
-                 │  Middleware chain → Router → Handler(Request const&, Response&)                  │
-                 │  Response posted back to the owning loop (loop.post(), wakeup via eventfd/pipe)  │
-                 │  Queue full → loop answers 503 + Retry-After directly (backpressure)             │
-                 └─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-**Why this model:**
-
-- **The event loop never blocks.** Reads, writes, handshakes and timeouts are all non-blocking, so slow clients cost a buffer, not a thread. That closes the slowloris problem by design.
-- **User handlers may block.** Handlers can do file I/O, call upstream APIs, or hash passwords. Running them on a bounded pool keeps that work off the loop and caps total threads at N + M.
-- **Thread-per-connection stays available** as a selectable mode (`concurrency.model = "thread_pool"`), so Phase 13 can benchmark both architectures with the same HTTP stack.
-
-### TLS: memory-BIO design
-
-OpenSSL reads from and writes to a pair of **memory BIOs**, not the socket. The connection moves ciphertext between the socket and the BIOs.
-
-**Why:** IOCP is completion-based. It hands you filled buffers, so OpenSSL can't own the file descriptor there. Using memory BIOs on every platform gives one TLS state machine for epoll, WSAPoll and IOCP, and makes it testable without sockets. The cost is one extra memcpy per record, which is acceptable and will be measured.
-
-Configuration: TLS 1.2 minimum, 1.3 preferred, server cipher preference, no compression or renegotiation, `SSL_CTX_check_private_key` at startup, and cert paths from config.
-
-### HTTP/1.1 engine
-
-- **An incremental, hand-written state machine** (`http/Parser`). It's fed arbitrary byte slices and never assumes one `recv` holds a whole request. It allocates no memory beyond the request object, and it's built and fuzzed in isolation.
-- **Strict framing to prevent request smuggling.** The parser rejects:
-  - both `Content-Length` and `Transfer-Encoding` in one request,
-  - multiple or differing `Content-Length` values,
-  - any `Transfer-Encoding` other than a final `chunked`,
-  - obs-fold, whitespace before the colon, bare LF in the request line, and non-token header names.
-
-  Each case gets a specific 400, 413, 414, 431 or 501 response, and the connection closes after any framing error.
-- **Keep-alive by default on HTTP/1.1,** with `Connection: close` honored and pipelined requests processed in order.
-- **HEAD** shares the GET handlers, and the body is suppressed when the response is serialized.
-
-### Routing and middleware
-
-```cpp
-Server server(config);
-server.use(middleware::requestLogger());
-server.use(middleware::cors({.allowOrigins = {"https://example.com"}}));
-server.get("/api/users/:id", [](const Request& req, Response& res) {
-    res.json({{"id", req.param("id")}});
-});
-server.serveStatic("/static", "./public");
-server.run();
-```
-
-- **The router is a segment trie** supporting static segments, `:param` and a trailing `*wildcard`. If a path matches but the method doesn't, the router answers 405 with an `Allow` header. If nothing matches, it answers 404. Both responses can be overridden.
-- **Middleware is a chain of `(req, res, next)`,** with no inheritance hierarchy.
-- **The existing login, dashboard, file browser and holiday app becomes `examples/fileshare_app/`,** built on this public API. Nothing is lost: it turns into the flagship example and an integration test target.
-
-### Module layout
-
-| Module | Contents |
-|---|---|
-| `core/` | `Server` facade, `Config` (file + CLI), lifecycle and shutdown |
-| `networking/` | `Socket` (RAII handle), `Acceptor`, `EventLoop` interface, `Connection`, plus `platform/{epoll,wsapoll,iocp}` |
-| `concurrency/` | `ThreadPool`, `BoundedQueue<T>`, cancellation token |
-| `http/` | `Parser`, `Request`, `Response`, `Headers` (case-insensitive), `StatusCode`, `Mime`, URL/query decoding, chunked encoder |
-| `security/` | `TlsContext`, `TlsSession` (memory BIO), `PasswordHasher`, `RateLimiter` (token bucket), `PathGuard` |
-| `routing/` | `Router` (trie), route params |
-| `middleware/` | logger, CORS, auth, security headers, rate limit |
-| `filesystem/` | `StaticFileHandler`: Range, ETag, conditional GET, streaming, sendfile/TransmitFile |
-| `cache/` | `LruCache<K,V>`: sharded, TTL, byte budget, hit/miss counters |
-| `monitoring/` | structured logger, `Metrics` registry, Prometheus `/metrics` |
-| `utils/` | string helpers, time, small JSON writer |
-
-Dependencies: OpenSSL, GoogleTest and Google Benchmark (pinned with CMake `FetchContent`), and nothing else. JSON output uses a small purpose-built writer, which avoids adding a dependency for something that only needs to serialize.

@@ -9,7 +9,7 @@ Usage (after running the tests in a `coverage` build):
 Needs only GCC's `gcov` (GCC 9+ for --json-format). It runs `gcov --json-format --stdout`
 on every .gcda file, merges the results (a header line counts as covered if any
 translation unit executed it; a template counts as covered if any instantiation ran),
-and reports files under include/, src/ and examples/. Tests and third-party code are
+and reports files under include/, src/, apps/ and examples/. Tests and third-party code are
 excluded.
 
 Exit status: 0, or 1 if --min is given and total line coverage is below it.
@@ -27,7 +27,7 @@ import sys
 from collections import defaultdict
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-INCLUDED_DIRS = ("include/", "src/", "examples/")
+INCLUDED_DIRS = ("include/", "src/", "apps/", "examples/")
 
 
 def run_gcov(gcov: str, gcda: pathlib.Path) -> list[dict]:

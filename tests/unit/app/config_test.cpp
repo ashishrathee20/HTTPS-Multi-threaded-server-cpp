@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include "example_config.hpp"
+#include "server_app.hpp"
 #include "temp_dir.hpp"
 #include <filesystem>
 #include <string>
@@ -268,6 +269,41 @@ TEST(Validate, CrossChecks) {
     c.cacheMaxBytes = std::size_t{1024} * 1024;
     c.cacheMaxFileBytes = c.cacheMaxBytes + 1;
     EXPECT_TRUE(contains(errorOf([&] { validate(c); }), "cache_max_file_bytes"));
+}
+
+TEST(CommandLine, EveryFlagReachesTheConfig) {
+    ServerConfig c;
+    applyOverrides(
+        c, parseCommandLine(args({"--root", "/srv/site", "--workers", "6", "--tls-cert", "c.pem",
+                                  "--tls-key=k.pem", "--directory-listing", "--cache"})));
+    EXPECT_EQ(c.root, "/srv/site");
+    EXPECT_EQ(c.workerThreads, 6U);
+    ASSERT_TRUE(c.tls.has_value());
+    EXPECT_TRUE(c.tls == (TlsConfig{"c.pem", "k.pem"}));
+    EXPECT_TRUE(c.directoryListing);
+    EXPECT_TRUE(c.cache);
+}
+
+TEST(Describe, SummarisesTheEffectiveSettings) {
+    ServerConfig c;
+    c.listen = {"::", 8443};
+    c.root = "/srv/www";
+    c.mount = "/files";
+    c.tls = TlsConfig{"/tls/chain.pem", "/tls/key.pem", true};
+    c.rateLimit = true;
+    c.rateLimitPerSecond = 2.5;
+    c.rateLimitBurst = 10;
+    c.metrics = true;
+    c.healthPath = "";
+    const std::string d = describe(c);
+    for (const char* line :
+         {"listen        https://[::]:8443\n", "root          /srv/www (mounted at /files)\n",
+          "tls           /tls/chain.pem (TLS 1.3 only)\n",
+          "rate limit    2.5/s per address, burst 10\n", "metrics       /metrics\n",
+          "health        off\n"}) {
+        EXPECT_TRUE(contains(d, line)) << "missing: " << line << "in:\n" << d;
+    }
+    EXPECT_TRUE(contains(describe(ServerConfig{}), "listen        http://0.0.0.0:8080\n"));
 }
 
 }  // namespace

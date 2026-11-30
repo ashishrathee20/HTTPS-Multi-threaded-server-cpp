@@ -1,8 +1,10 @@
 # Roadmap
 
-Each phase ends with:
+**Status (2026-11-30): all 16 phases are done.** That covers 413 tests, the sanitizer and Valgrind runs, native Windows runs, and a measured benchmark against nginx. The [README](../README.md) summarises the result, and the follow-ups that were measured but not done are listed under Phase 13 and in [Limitations](../README.md#limitations).
 
-- a clean build on Linux (GCC and Clang) and Windows (MSVC),
+Each phase ended with:
+
+- a clean `-Werror` build on Linux (GCC and Clang), and the Windows build (MinGW cross-compiled, tests run natively on Windows; the MSVC CI job is defined but hasn't run yet),
 - passing tests, including the sanitizer jobs where relevant,
 - an updated version of this file.
 
@@ -281,14 +283,25 @@ Verified: 387 tests (13 new) across the Linux matrix and natively on Windows; cl
 - ☑ Passed 3× on the debug build, and once each on release and ASan+UBSan.
 - ☑ `ci.yml` builds the examples and runs the smoke script on every push.
 
-## Phase 16: Documentation ☐
+## Phase 16: Documentation ☑
 
-README (overview, diagram, quick start, configuration, benchmarks, limitations), API.md, BENCHMARKS.md, CONTRIBUTING.md.
+- ☑ README rewritten for the finished project: overview with measured highlights, diagram, quick start (binary, Docker, library), features, performance, security, testing, limitations, building, layout, a documentation index.
+- ☑ [ARCHITECTURE.md](ARCHITECTURE.md) rewritten "as built":
+  - a request's path, threading and ownership rules, and a table of every resource limit
+  - TLS, HTTP, routing, static files and observability
+  - design decisions with their measured evidence
+  - an honest list of deviations from the original plan, and the original audit kept as an appendix
+- ☑ [API.md](API.md): a guide to the public headers, using only real signatures, with the lifetime and threading rules.
+- ☑ [CONTRIBUTING.md](../CONTRIBUTING.md): setup, the checks a change must pass, rules for code, tests (including mutation checks) and documentation ("numbers must be measured"), and how to report security problems privately.
+- ☑ [SECURITY.md](SECURITY.md): the status and the controls table now describe what's implemented, with real defaults. Two claims that had drifted from the code were corrected:
+  - "each path-guard layer alone stops the corpus"; in fact any two layers do
+  - a per-IP connection cap on by default; in fact it's off, for proxy deployments
+- ☑ Coverage now includes `apps/`. Two new tests cover `describe()` and every command-line flag: `server_app.cpp` went from 77.8% to 98% of lines.
 
 ---
 
 ## Explicit non-goals and stretch items
 
-- **IOCP backend.** This is a stretch goal after Phase 13. WSAPoll gives correct Windows support first. The memory-BIO TLS design (see [ARCHITECTURE.md](ARCHITECTURE.md#tls-memory-bio-design)) keeps IOCP possible without touching TLS.
+- **IOCP backend.** This is a stretch goal after Phase 13. WSAPoll gives correct Windows support first. The memory-BIO TLS design (see [ARCHITECTURE.md](ARCHITECTURE.md#tls-openssl-with-memory-bios)) keeps IOCP possible without touching TLS.
 - **HTTP/2 and HTTP/3.** Out of scope.
 - **Exhaustive RFC 9112 compliance.** Not claimed. The README will list exactly which behaviors are tested.

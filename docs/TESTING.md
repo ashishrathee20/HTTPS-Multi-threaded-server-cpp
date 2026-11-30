@@ -12,6 +12,7 @@ Every suite is a GoogleTest executable registered with CTest. `ctest --preset <n
 | `hs_integration_tests` | `integration` | Real loopback sockets: `TcpServer`, `HttpServer` (keep-alive, pipelining, timeouts, 503s, streaming), static files over the wire, observability, attack scenarios (`tests/security/`) |
 | `hs_tls_tests` | `integration` | HTTPS server and client against real OpenSSL: handshakes, certificate validation, close_notify, timeouts |
 | `hs_fileshare_tests` | `integration` | The ported file-sharing app end to end: login, CSRF, cookies, throttling, upload and download, the holiday API |
+| `hs_server_tests` | `integration` | `hs_server`: configuration parsing and validation, command-line precedence, and the assembled server over real sockets (HTTP and HTTPS) |
 | `hs_stress_tests` | `stress` | Many concurrent clients and thread-pool saturation |
 
 Run one group with `ctest --preset debug -L unit`, or one test with `./build/debug/tests/hs_unit_tests --gtest_filter='Router.*'`.
@@ -49,7 +50,7 @@ python3 scripts/coverage_report.py --min 90             # exit 1 below 90% of li
 
 The script needs only GCC's `gcov` (no gcovr or lcov). It merges every translation unit, so a header line counts as covered if any test executed it. It reports `include/`, `src/` and `examples/` only.
 
-**Current numbers (2026-11-29, 387 tests):** 93.2% of lines (4255/4566) and 97.8% of functions (582/595).
+**Current numbers (2026-11-30, 413 tests, including `apps/`):** 92.9% of lines (4684/5040) and 98.4% of functions (658/669). At the end of Phase 12, before `hs_server` existed, it was 93.2% of lines.
 
 Phase 12 raised this from 91.6% by testing behavior that had no test. Each new test was then checked by planting the bug it targets; all 9 planted bugs were caught:
 
@@ -118,7 +119,7 @@ valgrind --tool=memcheck --error-exitcode=99 --leak-check=full \
 
 Exit code 99 means a memory error or a definite/indirect leak; 1 means an ordinary test failure.
 
-**Result (2026-11-29, Valgrind 3.26):** all five executables (387 tests) pass with **0 errors and 0 bytes definitely or indirectly lost**. That includes the TLS and fileshare suites, which run real OpenSSL handshakes.
+**Result (Valgrind 3.26):** every executable passes. That's five suites with 387 tests in Phase 12, plus `hs_server_tests` in Phase 14, with **0 errors and 0 bytes definitely or indirectly lost**. That includes the TLS and fileshare suites, which run real OpenSSL handshakes.
 
 | Executable | Time under Memcheck |
 |---|---:|
