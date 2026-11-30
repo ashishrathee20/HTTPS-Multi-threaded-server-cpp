@@ -1,0 +1,14 @@
+# Keep the build context small and free of secrets.
+.git
+build/
+out/
+benchmarks/results/
+legacy/
+fuzz/corpus/
+*.pem
+*.key
+*.crt
+users.txt
+user_data/
+.vscode/
+.idea/

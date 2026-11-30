@@ -148,6 +148,23 @@ jobs:
             echo "::endgroup::"
           done
 
+  docker:
+    name: Container image (build + smoke test)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t hs-server:ci .
+      - name: Smoke test
+        run: |
+          docker run --rm hs-server:ci --version
+          docker run -d --name ci -p 8080:8080 hs-server:ci
+          for i in $(seq 20); do curl -fs http://127.0.0.1:8080/healthz && break; sleep 0.5; done
+          curl -fs http://127.0.0.1:8080/healthz
+          test "$(docker exec ci id -u)" = 10001
+          docker stop ci
+          test "$(docker inspect --format '{{.State.ExitCode}}' ci)" = 0
+
   format:
     name: clang-format
     runs-on: ubuntu-24.04

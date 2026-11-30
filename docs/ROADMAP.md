@@ -242,11 +242,27 @@ Verified: 387 tests (13 new) across the Linux matrix and natively on Windows; cl
 - ☑ 24 tests: config parsing, errors, CLI precedence, validation, and the real `ServerApp` over sockets (plain and HTTPS).
 - ☑ Mutation-checked: 9/9 caught, including unknown keys ignored, a default drifting from the example, metrics on by default, dotfiles served, TLS or rate limit ignored, and flags applied in the wrong order.
 
-### 14b: images and releases ☐
+### 14b: images and releases ☑ (built and run locally; workflows not yet run on GitHub)
 
-- ☐ Multi-stage Dockerfile (non-root, slim runtime, `HEALTHCHECK`)
-- ☐ CPack `.tar.gz` and `.deb`
-- ☐ Release workflow (tagged builds, artifacts, image)
+- ☑ Multi-stage `Dockerfile`: builds on Debian 13 with GCC 14 (`-Werror`), runs on `debian:trixie-slim` with only `libssl3t64` added.
+  - Image size: 119 MB.
+  - Runs as uid 10001, non-root.
+  - `HEALTHCHECK` on `/healthz` using bash's `/dev/tcp`, so no curl is needed.
+  - `SIGTERM` gives a graceful stop.
+  - `.dockerignore` keeps `.git`, build trees and any `*.pem`/`*.key` files out of the context.
+  - Verified with Docker Desktop: served a read-only mount, refused `.env`, status `healthy`, `docker stop` in 0.3 s with exit code 0.
+- ☑ CPack: `hs-server-<version>-linux-x86_64.tar.gz` and `hs-server_<version>_amd64.deb`, installing under `/usr`.
+  - Dependencies are computed by `dpkg-shlibdeps`: libc6, libgcc-s1, libssl3t64, libstdc++6.
+  - The `.deb` was installed, run, served a request, stopped and removed cleanly in fresh Ubuntu 26.04 and 24.04 containers.
+  - The maintainer field defaults to the name only (`HS_PACKAGE_CONTACT` to change it).
+- ☑ `release.yml`, on a `v*` tag:
+  - refuses a tag that doesn't match the CMake version
+  - builds and runs the full test suite, then packages with `SHA256SUMS`
+  - smoke-tests the image before pushing it to `ghcr.io`
+  - creates the GitHub Release
+
+  `ci.yml` also builds and smoke-tests the image on every push. Neither workflow has run yet: there is no GitHub remote.
+- Not shipped: a Windows `.zip`. It would have to bundle OpenSSL DLLs, which isn't verified here, and a build without TLS would be misleading. Windows users build from source (MinGW verified locally).
 
 ## Phase 15: Examples ☐
 

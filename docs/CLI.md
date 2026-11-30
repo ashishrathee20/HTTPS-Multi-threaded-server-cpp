@@ -113,6 +113,21 @@ hs_server: server.toml:3:18: unknown key server.max_conections
 - traversal (`..`, encoded or not) is refused
 - every response gets security headers and an `X-Request-Id`
 
+## Docker
+
+```bash
+docker build -t hs-server .
+docker run --rm -p 8080:8080 -v "$PWD/public:/srv/www:ro" hs-server
+docker run --rm -p 8080:8080 -v "$PWD/public:/srv/www:ro" hs-server --root /srv/www --metrics
+docker run --rm -p 8443:8443 -v "$PWD/public:/srv/www:ro" -v "$PWD/tls:/tls:ro" hs-server \
+    --root /srv/www --listen 0.0.0.0:8443 --tls-cert /tls/fullchain.pem --tls-key /tls/privkey.pem
+```
+
+- Arguments after the image name replace the default `--root /srv/www --listen 0.0.0.0:8080`, so pass `--root` again.
+- For a config file: `-v "$PWD/server.toml:/etc/hs-server/server.toml:ro"` and `--config /etc/hs-server/server.toml`.
+- The process runs as uid 10001, so mounted files must be readable by it.
+- **`HEALTHCHECK`** probes `http://127.0.0.1:8080/healthz`. With TLS or a different port, override it (`--health-cmd`) or let your orchestrator probe `/healthz` instead.
+
 ## Operations
 
 - **Logs** go to stderr in logfmt, one line per event. Secret-looking fields are redacted, and query strings are never logged.

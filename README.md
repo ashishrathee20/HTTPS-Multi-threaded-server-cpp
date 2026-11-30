@@ -121,6 +121,19 @@ cmake --preset release && cmake --build --preset release
 
 Settings come from a TOML file ([`config/server.example.toml`](config/server.example.toml)) and/or flags. See [docs/CLI.md](docs/CLI.md) for every option.
 
+### Docker
+
+```bash
+docker build -t hs-server .
+docker run --rm -p 8080:8080 -v "$PWD/public:/srv/www:ro" hs-server
+```
+
+The image runs as an unprivileged user, has a health check on `/healthz`, and shuts down gracefully on `docker stop`.
+
+### Packages
+
+`cd build/release && cpack` produces `hs-server-<version>-linux-x86_64.tar.gz` and `hs-server_<version>_amd64.deb` (install with `sudo apt install ./hs-server_*.deb`).
+
 ## Performance
 
 Measured on a Ryzen 7 5800H under WSL2, server on 4 cores (8 threads), `wrk` over loopback: **535k requests/s** for small responses (nginx 1.28 on the same setup: 518k). At 1024 connections it serves 494k req/s with a p99 of 5.1 ms, where a thread-per-connection design manages 269k req/s with a p99 of 349 ms. Small static files are 2× behind nginx, for measured reasons. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for every number, the method and how to reproduce it.

@@ -29,3 +29,5 @@ install(FILES ${PROJECT_SOURCE_DIR}/config/server.example.toml
 install(FILES ${PROJECT_SOURCE_DIR}/LICENSE ${PROJECT_SOURCE_DIR}/README.md
               ${PROJECT_SOURCE_DIR}/docs/CLI.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/hs-server)
+
+include(${PROJECT_SOURCE_DIR}/cmake/packaging.cmake)  # cpack: .tar.gz, .deb, .zip

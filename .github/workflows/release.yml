@@ -1,0 +1,123 @@
+name: Release
+
+# Push a tag like v0.1.0 (matching `project(hs VERSION ...)` in CMakeLists.txt) to
+# publish: tested Linux packages (.tar.gz, .deb) with checksums on a GitHub Release,
+# and the container image on ghcr.io.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    name: Linux packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag must match the project version
+        run: |
+          project_version=$(sed -n 's/^ *VERSION \([0-9][0-9.]*\)$/\1/p' CMakeLists.txt | head -1)
+          if [ "v$project_version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match CMakeLists.txt version $project_version"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libssl-dev dpkg-dev
+
+      - name: Build
+        run: |
+          cmake --preset release -DHS_WARNINGS_AS_ERRORS=ON
+          cmake --build --preset release
+
+      - name: Test (a failing build is never released)
+        run: ctest --preset release
+
+      - name: Package
+        working-directory: build/release
+        run: |
+          cpack
+          sha256sum hs-server-*.tar.gz hs-server_*.deb > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            build/release/hs-server-*.tar.gz
+            build/release/hs-server_*.deb
+            build/release/SHA256SUMS
+          if-no-files-found: error
+
+  image:
+    name: Container image
+    runs-on: ubuntu-24.04
+    needs: packages  # only publish an image for a version whose tests passed
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: hs-server:candidate
+
+      - name: Smoke-test the image before pushing
+        run: |
+          docker run --rm hs-server:candidate --version
+          docker run -d --name candidate -p 8080:8080 hs-server:candidate
+          for i in $(seq 20); do curl -fs http://127.0.0.1:8080/healthz && break; sleep 0.5; done
+          curl -fs http://127.0.0.1:8080/healthz
+          docker stop candidate
+          test "$(docker inspect --format '{{.State.ExitCode}}' candidate)" = 0
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  release:
+    name: GitHub Release
+    runs-on: ubuntu-24.04
+    needs: [packages, image]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "hs-server $GITHUB_REF_NAME" \
+            --generate-notes
