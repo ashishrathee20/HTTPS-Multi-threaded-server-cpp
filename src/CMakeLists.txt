@@ -67,3 +67,9 @@ elseif(HS_NETWORKING_BACKEND STREQUAL "wsapoll")
     # Windows 10+ APIs (WSAPoll needs Vista+, WSA_FLAG_NO_HANDLE_INHERIT needs 7 SP1+).
     target_compile_definitions(hs_core PUBLIC _WIN32_WINNT=0x0A00)
 endif()
+
+# <windows.h>, which OpenSSL's headers also pull in on Windows, defines min and max as
+# macros that break std::min / std::max. Turn them off for everything built on hs_core.
+if(WIN32)
+    target_compile_definitions(hs_core PUBLIC NOMINMAX)
+endif()

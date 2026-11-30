@@ -75,9 +75,15 @@ Cert newCert(EVP_PKEY* key, const char* commonName, X509* issuer, EVP_PKEY* issu
     X509_gmtime_adj(X509_getm_notBefore(cert.get()), -3600);
     X509_gmtime_adj(X509_getm_notAfter(cert.get()), 24L * 3600);
     X509_set_pubkey(cert.get(), key);
-    X509_NAME* name = X509_get_subject_name(cert.get());
-    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, asBytes(commonName), -1, -1, 0);
-    X509_set_issuer_name(cert.get(), issuer != nullptr ? X509_get_subject_name(issuer) : name);
+    // A separate name, then set: OpenSSL 4 returns the certificate's own subject name as
+    // const, so it can no longer be edited in place. This works on 3.x and 4.x alike.
+    const std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)> name(X509_NAME_new(),
+                                                                     X509_NAME_free);
+    check(name != nullptr, "X509_NAME_new");
+    X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC, asBytes(commonName), -1, -1, 0);
+    X509_set_subject_name(cert.get(), name.get());  // copies
+    X509_set_issuer_name(cert.get(),
+                         issuer != nullptr ? X509_get_subject_name(issuer) : name.get());
 
     X509V3_CTX ctx{};
     X509V3_set_ctx(&ctx, issuer != nullptr ? issuer : cert.get(), cert.get(), nullptr, nullptr, 0);
