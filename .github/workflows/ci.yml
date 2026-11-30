@@ -148,6 +148,22 @@ jobs:
             echo "::endgroup::"
           done
 
+  examples:
+    name: Examples (built and smoke-run)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libssl-dev
+      - name: Build
+        run: |
+          cmake --preset debug -DHS_WARNINGS_AS_ERRORS=ON -DHS_BUILD_TESTS=OFF
+          cmake --build --preset debug
+      - name: Run every example and check its responses
+        run: scripts/smoke_examples.sh build/debug
+
   docker:
     name: Container image (build + smoke test)
     runs-on: ubuntu-24.04

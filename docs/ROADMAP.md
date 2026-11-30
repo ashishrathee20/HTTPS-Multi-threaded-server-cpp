@@ -264,9 +264,22 @@ Verified: 387 tests (13 new) across the Linux matrix and natively on Windows; cl
   `ci.yml` also builds and smoke-tests the image on every push. Neither workflow has run yet: there is no GitHub remote.
 - Not shipped: a Windows `.zip`. It would have to bundle OpenSSL DLLs, which isn't verified here, and a build without TLS would be misleading. Windows users build from source (MinGW verified locally).
 
-## Phase 15: Examples ☐
+## Phase 15: Examples ☑ (built and smoke-run locally; the CI job hasn't run yet)
 
-basic_http, https, static_site, json_api, file_download, concurrent_clients, middleware, metrics. Each one is built and smoke-run in CI.
+- ☑ Eight focused examples, one concept each, public API only:
+  - `basic_http`, `https`, `static_site`, `json_api`, `file_download`
+  - `worker_pool` (planned as "concurrent_clients"; it shows the real concern: blocking handlers on a bounded pool with 503 backpressure)
+  - `middleware`, `metrics`
+- ☑ Kept alongside: `http_hello` (everything at once), `echo_server` (raw TCP) and `fileshare_app` (a complete app).
+- ☑ [examples/README.md](../examples/README.md): what each example shows and how to try it.
+- ☑ `scripts/smoke_examples.sh`: starts each example on a free port and checks 73 claims. It then stops each one with SIGINT and requires exit status 0. Examples of what it checks:
+  - escaped JSON, 201/204/400/404/415
+  - the worker pool finishing 8 × 400 ms in two waves (~0.8 s), and 503 + `Retry-After` when the queue is full
+  - `ETag`/304, byte ranges, refused traversal and dotfiles
+  - HSTS, an untrusted certificate refused, and a missing certificate refused at startup
+  - API-key auth, CORS, the rate limiter's 429, and custom metrics and logs
+- ☑ Passed 3× on the debug build, and once each on release and ASan+UBSan.
+- ☑ `ci.yml` builds the examples and runs the smoke script on every push.
 
 ## Phase 16: Documentation ☐
 

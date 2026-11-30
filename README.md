@@ -109,6 +109,10 @@ scripts/gen-dev-cert.sh      # writes ./cert.pem and ./key.pem
 
 ---
 
+## Examples
+
+Eight small programs, one concept each: a minimal server, HTTPS, static files, a JSON API, streaming downloads, a worker pool, middleware, and metrics. See [examples/README.md](examples/README.md). `scripts/smoke_examples.sh` runs them all and checks their responses.
+
 ## Running hs_server
 
 `hs_server` is the packaged binary: a static-file server over HTTP or HTTPS built on this engine.

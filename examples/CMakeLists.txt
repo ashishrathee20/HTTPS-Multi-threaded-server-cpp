@@ -2,7 +2,14 @@
 add_library(hs_example_support INTERFACE)
 target_include_directories(hs_example_support INTERFACE common)
 
-foreach(example echo_server http_hello)
+# One concept each (see examples/README.md); scripts/smoke_examples.sh runs them all.
+set(HS_EXAMPLES echo_server http_hello basic_http static_site json_api file_download
+                worker_pool middleware metrics)
+if(HS_HAS_TLS)
+    list(APPEND HS_EXAMPLES https)
+endif()
+
+foreach(example ${HS_EXAMPLES})
     add_executable(${example} ${example}/main.cpp)
     target_link_libraries(${example} PRIVATE hs::core hs_example_support)
     hs_set_warnings(${example})
