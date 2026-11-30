@@ -105,8 +105,10 @@ void serveFile(const Request& req, Response& res, const fs::path& path,
         res = textResponse(StatusCode::NotFound, "not found");
         return;
     }
+    // clock_cast, not file_clock::to_sys: C++20 lets a library provide either to_sys or
+    // to_utc on file_clock, and MSVC's has only to_utc. clock_cast works with both.
     const auto mtime = std::chrono::time_point_cast<std::chrono::nanoseconds>(
-        std::chrono::file_clock::to_sys(ftime));
+        std::chrono::clock_cast<std::chrono::system_clock>(ftime));
     const auto mtimeSeconds = std::chrono::floor<std::chrono::seconds>(mtime);
     const std::string etag = http::makeEtag(mtime, size);
     const std::string lastModified = http::httpDate(mtimeSeconds);

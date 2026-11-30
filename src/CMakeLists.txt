@@ -46,7 +46,10 @@ if(HS_HAS_TLS)  # found in the top-level CMakeLists
     target_sources(hs_core PRIVATE security/tls.cpp security/password.cpp client/https_client.cpp)
     # PUBLIC: the tests drive a real OpenSSL client against the server.
     target_link_libraries(hs_core PUBLIC OpenSSL::SSL OpenSSL::Crypto)
-    target_compile_definitions(hs_core PUBLIC HS_HAS_TLS=1)
+    # The OpenSSL API this code targets and is tested against: 3.0. Newer OpenSSL
+    # releases (4.x deprecates SSL_set1_host, for example) still build and run, without
+    # their deprecations failing -Werror builds.
+    target_compile_definitions(hs_core PUBLIC HS_HAS_TLS=1 OPENSSL_API_COMPAT=30000)
     if(WIN32)  # static OpenSSL needs these system libraries
         target_link_libraries(hs_core PUBLIC crypt32 ws2_32 user32 advapi32)
     endif()
