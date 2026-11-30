@@ -127,6 +127,7 @@ jobs:
   valgrind:
     name: Valgrind memcheck (debug build, no suppressions)
     runs-on: ubuntu-24.04
+    timeout-minutes: 90  # a hang should fail, not run for the 6-hour default
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
@@ -142,7 +143,10 @@ jobs:
         run: |
           for exe in hs_unit_tests hs_integration_tests hs_tls_tests hs_fileshare_tests hs_stress_tests; do
             echo "::group::$exe"
-            valgrind --tool=memcheck --error-exitcode=99 --leak-check=full \
+            # --fair-sched=yes: Valgrind runs one thread at a time, and without fair
+            # scheduling, threads that spin (as stress tests do on purpose) starve the
+            # rest: one pool-shutdown test took 548 s instead of 2 s.
+            valgrind --tool=memcheck --fair-sched=yes --error-exitcode=99 --leak-check=full \
               --errors-for-leak-kinds=definite,indirect --show-leak-kinds=definite,indirect \
               ./build/debug/tests/$exe
             echo "::endgroup::"

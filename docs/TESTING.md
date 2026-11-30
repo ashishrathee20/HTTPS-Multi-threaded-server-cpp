@@ -113,11 +113,13 @@ Memcheck runs the ordinary debug build, with no special compiler flags and no su
 
 ```bash
 cmake --build --preset debug
-valgrind --tool=memcheck --error-exitcode=99 --leak-check=full \
+valgrind --tool=memcheck --fair-sched=yes --error-exitcode=99 --leak-check=full \
     --errors-for-leak-kinds=definite,indirect ./build/debug/tests/hs_unit_tests
 ```
 
 Exit code 99 means a memory error or a definite/indirect leak; 1 means an ordinary test failure.
+
+Use `--fair-sched=yes`. Valgrind runs one thread at a time, and without fair scheduling, threads that spin starve the rest. The thread-pool stress tests spin on purpose: with the default scheduler, one took 548 s instead of 2 s, and in CI it once appeared to hang.
 
 **Result (Valgrind 3.26):** every executable passes. That's five suites with 387 tests in Phase 12, plus `hs_server_tests` in Phase 14, with **0 errors and 0 bytes definitely or indirectly lost**. That includes the TLS and fileshare suites, which run real OpenSSL handshakes.
 
