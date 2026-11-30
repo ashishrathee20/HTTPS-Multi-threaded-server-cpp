@@ -4,7 +4,7 @@
 
 Each phase ended with:
 
-- a clean `-Werror` build on Linux (GCC and Clang), and the Windows build (MinGW cross-compiled, tests run natively on Windows; the MSVC CI job is defined but hasn't run yet),
+- a clean `-Werror` build on Linux (GCC and Clang), and the Windows build (MinGW cross-compiled, tests run natively on Windows). Since publishing, GitHub Actions also builds and tests every push, including with MSVC,
 - passing tests, including the sanitizer jobs where relevant,
 - an updated version of this file.
 
@@ -33,7 +33,7 @@ The critical fixes to the original server are applied (listed as F1–F10 in [SE
 - ☑ `.clang-format`, `.clang-tidy`, warnings-as-errors switch (`HS_WARNINGS_AS_ERRORS`)
 - ☑ `scripts/gen-dev-cert.sh` (ECDSA P-256, SAN for localhost/127.0.0.1/::1, refuses to overwrite)
 - ◐ Legacy server moved to `legacy/` as the `legacy_server` target (Windows only). Compiles with MinGW; MSVC build is unverified until CI runs.
-- ◐ GitHub Actions: GCC/Clang × debug/release/asan-ubsan, Clang tsan, MSVC, clang-format check. Written, but **not yet run**, because the repository isn't on GitHub yet.
+- ◐ GitHub Actions: GCC/Clang × debug/release/asan-ubsan, Clang tsan, MSVC, clang-format check. Running and green since the repository was published (see [the first CI runs](#after-phase-16-publishing-and-the-first-ci-runs)).
 
 ## Phase 3: Core networking ☑ (Linux + Windows)
 
@@ -186,7 +186,7 @@ Verified: 374 tests (15 new) across the Linux matrix and natively on Windows; cl
 - ☑ `registerServerMetrics()` (connections, rejections, parse errors, timeouts, 503s, handler and stream errors, worker queue depth and busy workers) and `registerCacheMetrics()` (hits, misses, evictions, expirations, entries, bytes)
 - ☑ Mutation-checked: junk request IDs accepted, no redaction, log values unquoted, exclusive histogram buckets, drops not counted, label values unescaped, the query string logged: each caught.
 
-## Phase 12: Test consolidation ☑ (Linux + Windows + Valgrind; CI defined but not yet run)
+## Phase 12: Test consolidation ☑ (Linux + Windows + Valgrind; CI green since publishing)
 
 Verified: 387 tests (13 new) across the Linux matrix and natively on Windows; clang-tidy and clang-format clean. See [TESTING.md](TESTING.md) for how to run every check.
 
@@ -206,7 +206,7 @@ Verified: 387 tests (13 new) across the Linux matrix and natively on Windows; cl
   - the JSON fuzzer added to the fuzz smoke run
   - the standard `vm.mmap_rnd_bits=28` fix for sanitizers on ubuntu-24.04 runners
 
-  Each command was run locally. The workflow itself has never run: there is no GitHub remote yet.
+  Each command was run locally first. Since publishing, the workflow runs on every push.
 - ☑ CI also gets a Valgrind job over every suite.
 - ☑ Valgrind Memcheck (3.26, no suppressions): all 387 tests, 0 errors, 0 bytes definitely or indirectly lost, including the OpenSSL suites. Added as a CI job.
 
@@ -244,7 +244,7 @@ Verified: 387 tests (13 new) across the Linux matrix and natively on Windows; cl
 - ☑ 24 tests: config parsing, errors, CLI precedence, validation, and the real `ServerApp` over sockets (plain and HTTPS).
 - ☑ Mutation-checked: 9/9 caught, including unknown keys ignored, a default drifting from the example, metrics on by default, dotfiles served, TLS or rate limit ignored, and flags applied in the wrong order.
 
-### 14b: images and releases ☑ (built and run locally; workflows not yet run on GitHub)
+### 14b: images and releases ☑ (built and run locally; CI green, release workflow not yet triggered)
 
 - ☑ Multi-stage `Dockerfile`: builds on Debian 13 with GCC 14 (`-Werror`), runs on `debian:trixie-slim` with only `libssl3t64` added.
   - Image size: 119 MB.
@@ -263,10 +263,10 @@ Verified: 387 tests (13 new) across the Linux matrix and natively on Windows; cl
   - smoke-tests the image before pushing it to `ghcr.io`
   - creates the GitHub Release
 
-  `ci.yml` also builds and smoke-tests the image on every push. Neither workflow has run yet: there is no GitHub remote.
+  `ci.yml` also builds and smoke-tests the image on every push, and passes. `release.yml` runs only on a version tag, and none has been pushed yet.
 - Not shipped: a Windows `.zip`. It would have to bundle OpenSSL DLLs, which isn't verified here, and a build without TLS would be misleading. Windows users build from source (MinGW verified locally).
 
-## Phase 15: Examples ☑ (built and smoke-run locally; the CI job hasn't run yet)
+## Phase 15: Examples ☑ (built and smoke-run locally and in CI)
 
 - ☑ Eight focused examples, one concept each, public API only:
   - `basic_http`, `https`, `static_site`, `json_api`, `file_download`
@@ -299,6 +299,30 @@ Verified: 387 tests (13 new) across the Linux matrix and natively on Windows; cl
 - ☑ Coverage now includes `apps/`. Two new tests cover `describe()` and every command-line flag: `server_app.cpp` went from 77.8% to 98% of lines.
 
 ---
+
+## After Phase 16: publishing and the first CI runs
+
+The repository was published on 2026-11-30 ([HTTPS-Multi-threaded-server-cpp](https://github.com/ashishrathee20/HTTPS-Multi-threaded-server-cpp)). Before the push:
+- The history was scanned for keys, certificates and credential files; none were found.
+- The commit email was changed to a GitHub noreply address.
+- Default test credentials in a legacy script were replaced in every commit.
+
+CI then ran on GitHub's machines for the first time, and needed five runs to go green. Each failure was something the local checks couldn't see:
+
+| Run | Found | Fix |
+|---|---|---|
+| 1 | **MSVC:** `const auto*` holding a `std::array` iterator, which is a pointer in libstdc++ and libc++ but a class in MSVC's library | Hold an iterator (`auto`) |
+| 1 | **GCC 13** (the runners' compiler) at `-O3`: a false `-Wnull-dereference` inside libstdc++ in a test helper | Read the file another way; reproduced and checked with GCC 13 in a container first |
+| 1 | **Valgrind:** a timer test assumed registering three timers takes under 20 ms | Check firing order against each timer's measured deadline window |
+| 2 | **MSVC:** `file_clock::to_sys` (optional in C++20; MSVC has only `to_utc`) | `std::chrono::clock_cast` |
+| 2 | **OpenSSL 4.1** on the Windows runner deprecates `SSL_set1_host`, which became an error with `/WX` | `OPENSSL_API_COMPAT=30000`: the code targets the 3.0 API. Migrating off `SSL_set1_host` is a follow-up |
+| 3 | **MSVC:** `<windows.h>` `min`/`max` macros; OpenSSL 4 returns subject names as `const` | `NOMINMAX` for all targets; build the test certificate's name with `X509_NAME_new` |
+| 4 | **MSVC:** its traditional preprocessor mis-lexes raw string literals in macro arguments | `/Zc:preprocessor` |
+| 2–4 | **Valgrind:** a pool-shutdown stress test took 6–9 minutes, and once stalled for 45+ minutes. Valgrind runs one thread at a time, so the test's spinning producers starved the thread calling `shutdown()`. The pool itself only waits on condition variables | `--fair-sched=yes` (measured: 548 s → 2 s), plus a 90-minute job limit |
+
+**Run 5 passed all 15 jobs:**
+- MSVC: 411 tests (all except the two POSIX-only ones)
+- Valgrind: 0 errors on every suite, in 8.5 minutes instead of 24+
 
 ## Explicit non-goals and stretch items
 

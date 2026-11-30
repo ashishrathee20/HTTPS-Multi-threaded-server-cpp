@@ -105,7 +105,7 @@ cmake --build build/fuzz
 - a 60-second smoke run of each fuzzer
 - clang-format
 
-**Status: the workflow has not run yet.** The repository has no GitHub remote. Every check it runs has been run locally (above), and natively on Windows for the MinGW build. The first push will be its first real run.
+**Status:** CI runs on every push and has passed since 2026-11-30 ([current runs](https://github.com/ashishrathee20/HTTPS-Multi-threaded-server-cpp/actions/workflows/ci.yml)). A full run takes about 9 minutes. Its first runs found five problems the local checks couldn't, all now fixed: MSVC portability (three issues), a GCC 13 false warning, and two Valgrind-only test issues. See [ROADMAP.md](ROADMAP.md#after-phase-16-publishing-and-the-first-ci-runs).
 
 ## Valgrind
 

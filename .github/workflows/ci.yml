@@ -141,7 +141,7 @@ jobs:
       - name: Run every suite under memcheck
         # Exit 99 = a memory error or a definite/indirect leak; 1 = an ordinary test failure.
         run: |
-          for exe in hs_unit_tests hs_integration_tests hs_tls_tests hs_fileshare_tests hs_stress_tests; do
+          for exe in hs_unit_tests hs_integration_tests hs_tls_tests hs_fileshare_tests hs_server_tests hs_stress_tests; do
             echo "::group::$exe"
             # --fair-sched=yes: Valgrind runs one thread at a time, and without fair
             # scheduling, threads that spin (as stress tests do on purpose) starve the

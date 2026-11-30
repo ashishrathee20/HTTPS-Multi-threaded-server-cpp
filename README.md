@@ -1,5 +1,7 @@
 # hs: a multithreaded HTTP/HTTPS server in modern C++
 
+[![CI](https://github.com/ashishrathee20/HTTPS-Multi-threaded-server-cpp/actions/workflows/ci.yml/badge.svg)](https://github.com/ashishrathee20/HTTPS-Multi-threaded-server-cpp/actions/workflows/ci.yml)
+
 An HTTP/1.1 server and library written from the socket layer up in C++20:
 - event-loop I/O on epoll (Linux) and WSAPoll (Windows), with an optional worker pool
 - a strict, fuzzed HTTP parser
@@ -13,9 +15,9 @@ It began as a single-file Windows HTTPS file server, which is kept in [`legacy/`
 
 - **535k requests/s** for small responses with 8 threads, against nginx 1.28's 518k on the same setup ([BENCHMARKS.md](docs/BENCHMARKS.md)).
 - **At 1024 connections:** 494k req/s with a p99 latency of 5 ms. A thread-per-connection design built from the same parser and handlers manages 269k req/s with a p99 of 349 ms.
-- **413 tests** run under:
-  - debug, release, ASan+UBSan, ThreadSanitizer and Valgrind
-  - natively on Windows
+- **413 tests** run on every push in GitHub Actions:
+  - GCC and Clang × debug, release and ASan+UBSan, Clang ThreadSanitizer, and Valgrind
+  - MSVC on Windows
 - **92.9% line coverage**, a fuzzed parser, and mutation-checked security rules ([TESTING.md](docs/TESTING.md)).
 - **Every resource is bounded:** connections, buffers, queues, time, request sizes and log volume. Overload produces 503/429/408, not exhaustion ([ARCHITECTURE.md](docs/ARCHITECTURE.md#bounds-every-resource-has-a-limit)).
 
@@ -130,7 +132,7 @@ Profiling with callgrind found three hot spots, now fixed. They raised dynamic-r
 | | |
 |---|---|
 | Tests | 413 tests: unit, integration (real sockets), TLS, application, attacks, stress |
-| Builds | Debug, release, ASan+UBSan, TSan (5× repeats), Clang, Valgrind Memcheck, native Windows (MinGW) |
+| Builds | Debug, release, ASan+UBSan, TSan (5× repeats locally), Valgrind Memcheck; Windows with MSVC (CI) and MinGW (run natively) |
 | Coverage | 92.9% of lines, 98.4% of functions (`scripts/coverage_report.py`, gcov only) |
 | Fuzzing | libFuzzer on the HTTP parser and JSON reader |
 | Mutation checks | Each phase broke its security and correctness checks on purpose and confirmed a test failed |
@@ -147,14 +149,14 @@ Things this project doesn't do, or hasn't verified:
 - **Static files are 1.6–2× slower than nginx,** for the measured reasons above. `sendfile` and a single `stat` per request are the known follow-ups.
 - **Metrics counters contend under heavy multi-thread load,** so the metrics middleware costs about 11% at 535k req/s.
 - **The benchmarks ran under WSL2,** with client and server on one machine.
-- **The CI and release workflows have not run yet:** the repository has no remote. Every step was run locally.
+- **The release workflow hasn't run yet.** It starts when a version tag is pushed, and none has been. CI runs on every push and passes.
 - **No Windows binary is published.** Windows users build from source.
 
 ## Building from source
 
 Prerequisites:
-- a C++20 compiler; tested with GCC 15 and Clang 21, and the container build uses GCC 14
-- CMake ≥ 3.25, Ninja, OpenSSL 3
+- a C++20 compiler. CI tests GCC 13, Clang 18 and MSVC (Visual Studio 2022); locally also GCC 15, Clang 21 and MinGW GCC 13, and the container build uses GCC 14
+- CMake ≥ 3.25, Ninja, OpenSSL 3. The code targets the OpenSSL 3.0 API, and CI also builds it against OpenSSL 4.1 on Windows.
 
 GoogleTest, Google Benchmark and toml++ are fetched at pinned versions.
 
